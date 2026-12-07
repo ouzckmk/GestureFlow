@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "enabled": true,
+  "desktop_preset": "cosmic",
+  "preset": "normal",
+  "device": {
+    "match_name": "",
+    "path": null,
+    "grab": true,
+    "virtual_forward": true
+  },
+  "recognizer": {
+    "swipe_start_px": 95,
+    "swipe_step_px": 12,
+    "swipe_min_repeat_ms": 8,
+    "swipe_dir_ratio": 1.35,
+    "pinch_start_ratio": 0.06,
+    "pinch_step_ratio": 0.02,
+    "tap_max_ms": 320,
+    "tap_max_move_px": 160,
+    "settle_ms": 0,
+    "gesture_timeout_ms": 3000,
+    "min_pressure": 0,
+    "edge_px": 24,
+    "exact_finger_count": true,
+    "corner_frac": 0.16,
+    "corner_double_ms": 350,
+    "device_width": 3831,
+    "device_height": 2424,
+    "device_min_x": 0,
+    "device_min_y": 0,
+    "device_res_x": 32,
+    "device_res_y": 32
+  },
+  "bindings": {
+    "swipe_3_left": {
+      "action": "app_next",
+      "repeat": true,
+      "step_mode": "step",
+      "step_px": 260
+    },
+    "swipe_3_right": {
+      "action": "app_prev",
+      "repeat": true,
+      "step_mode": "step",
+      "step_px": 260
+    },
+    "swipe_4_right": {
+      "action": "volume_up",
+      "repeat": true
+    },
+    "swipe_4_left": {
+      "action": "volume_down",
+      "repeat": true
+    },
+    "swipe_4_up": {
+      "action": "brightness_up",
+      "repeat": true
+    },
+    "swipe_4_down": {
+      "action": "brightness_down",
+      "repeat": true
+    },
+    "swipe_5_right": {
+      "action": "workspace_next"
+    },
+    "swipe_5_left": {
+      "action": "workspace_prev"
+    },
+    "swipe_5_up": {
+      "action": "workspace_overview"
+    },
+    "pinch_3_out": {
+      "action": "brightness_up",
+      "repeat": true
+    },
+    "pinch_3_in": {
+      "action": "brightness_down",
+      "repeat": true
+    },
+    "pinch_4_out": {
+      "action": "volume_up",
+      "repeat": true
+    },
+    "pinch_4_in": {
+      "action": "volume_down",
+      "repeat": true
+    },
+    "tap_3": {
+      "action": "workspace_overview"
+    },
+    "tap_4": {
+      "action": "app_launcher"
+    },
+    "tap_5": {
+      "action": "mute"
+    },
+    "tap_2": {
+      "action": "media_play_pause"
+    },
+    "cornerdbl_top_left": {
+      "action": "window_close"
+    },
+    "cornerdbl_top_right": {
+      "action": "window_maximize"
+    },
+    "cornerdbl_bottom_left": {
+      "action": "window_minimize"
+    }
+  }
+}

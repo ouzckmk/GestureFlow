@@ -1,0 +1,23 @@
+# Rust build artifacts
+rust-daemon/target/
+target/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Editor / OS temp files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local secrets / logs
+.env
+*.log

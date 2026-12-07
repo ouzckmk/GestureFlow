@@ -1,0 +1,942 @@
+//! GestureFlow daemon (Rust): passive-grab evdev reader with virtual
+//! forwarding, gesture recognizer, action executor, D-Bus control API
+//! (io.github.GestureFlow.Daemon) byte-compatible with the Python GUI.
+
+mod actions;
+mod config;
+mod recognizer;
+
+use actions::Executor;
+use config::{load_config, parse_gesture_key, Binding, Config};
+use recognizer::{GestureEvent, Recognizer, ABS_MT_SLOT, ABS_MT_TRACKING_ID, EV_SYN, SYN_REPORT};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const DBUS_NAME: &str = "io.github.GestureFlow.Daemon";
+const DBUS_PATH: &str = "/io/github/GestureFlow/Daemon";
+const VIRTUAL_NAME: &str = "GestureFlow Virtual Touchpad";
+
+fn log(msg: &str) {
+    println!("[gestureflow] {}", msg);
+}
+
+fn epoch_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
+pub struct Shared {
+    cfg: RwLock<Config>,
+    config_path: PathBuf,
+    device_path: Mutex<Option<String>>,
+    device_name: Mutex<Option<String>>,
+    started: Instant,
+    recognized: AtomicU64,
+    loop_dispatched: AtomicU64,
+    frames: AtomicU64,
+    io_calls: AtomicU64,
+    busy: AtomicBool,
+    frame_mode: Mutex<String>,
+    reload_requested: AtomicBool,
+    executor: Arc<Executor>,
+    conn: Option<zbus::Connection>,
+}
+
+impl Shared {
+    fn status_json(&self) -> String {
+        let cfg = self.cfg.read().unwrap();
+        let dev_path = self.device_path.lock().unwrap().clone();
+        let dev_name = self.device_name.lock().unwrap().clone();
+        let dispatched = self.loop_dispatched.load(Ordering::Relaxed)
+            + self.executor.dispatched.load(Ordering::Relaxed);
+        let last_ms = self.executor.last_us.load(Ordering::Relaxed) as f64 / 1000.0;
+        let max_ms = self.executor.max_us.load(Ordering::Relaxed) as f64 / 1000.0;
+        serde_json::json!({
+            "enabled": cfg.enabled,
+            "device_path": dev_path,
+            "device_name": dev_name,
+            "uptime_s": (self.started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+            "rss_kb": rss_kb(),
+            "recognized": self.recognized.load(Ordering::Relaxed),
+            "dispatched": dispatched,
+            "last_dispatch_ms": (last_ms * 100.0).round() / 100.0,
+            "max_dispatch_ms": (max_ms * 100.0).round() / 100.0,
+            "bindings": cfg.bindings.len(),
+            "frames": self.frames.load(Ordering::Relaxed),
+            "busy": self.busy.load(Ordering::Relaxed),
+            "io_calls": self.io_calls.load(Ordering::Relaxed),
+            "frame_mode": self.frame_mode.lock().unwrap().clone(),
+            "debug_tap": cfg.debug_tap,
+        })
+        .to_string()
+    }
+}
+
+fn rss_kb() -> u64 {
+    match std::fs::read_to_string(format!("/proc/{}/status", std::process::id())) {
+        Ok(text) => text
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        Err(_) => 0,
+    }
+}
+
+fn resolve_binding(cfg: &Config, gev: &GestureEvent) -> Option<Binding> {
+    if let Some(b) = cfg.bindings.get(&gev.key()) {
+        return Some(b.clone());
+    }
+    if gev.kind == "corner" {
+        // plain-tap fallback for corner taps without a corner assignment
+        return cfg.bindings.get(&format!("tap_{}", gev.fingers)).cloned();
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FrameMode {
+    Forward,
+    Buffer,
+    Suppress,
+}
+
+impl FrameMode {
+    fn as_str(&self) -> &'static str {
+        match self {
+            FrameMode::Forward => "forward",
+            FrameMode::Buffer => "buffer",
+            FrameMode::Suppress => "suppress",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RawEv {
+    t: u16,
+    c: u16,
+    v: i32,
+    ts: f64,
+}
+
+struct LoopState {
+    mode: FrameMode,
+    buffer: Vec<Vec<RawEv>>,
+    buffer_since: f64,
+    pending: Vec<RawEv>,
+    prev_n: usize,
+    step_last: Option<(String, f64)>,
+    last_dispatch: HashMap<String, f64>,
+    diag_seen: u64,
+}
+
+impl LoopState {
+    fn new() -> Self {
+        LoopState {
+            mode: FrameMode::Forward,
+            buffer: Vec::new(),
+            buffer_since: 0.0,
+            pending: Vec::new(),
+            prev_n: 0,
+            step_last: None,
+            last_dispatch: HashMap::new(),
+            diag_seen: 0,
+        }
+    }
+}
+
+fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
+    let mut out: Vec<evdev::InputEvent> = Vec::with_capacity(frame.len() + 1);
+    for e in frame {
+        if e.t == EV_SYN {
+            continue;
+        }
+        out.push(evdev::InputEvent::new(evdev::EventType(e.t), e.c, e.v));
+    }
+    out.push(evdev::InputEvent::new_now(evdev::EventType::SYNCHRONIZATION, 0, 0));
+    let _ = virt.emit(&out);
+}
+
+fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice) {
+    let mut out: Vec<evdev::InputEvent> = Vec::new();
+    for slot in 0..10u16 {
+        out.push(evdev::InputEvent::new(evdev::EventType(3), ABS_MT_SLOT, slot as i32));
+        out.push(evdev::InputEvent::new(evdev::EventType(3), ABS_MT_TRACKING_ID, -1));
+    }
+    out.push(evdev::InputEvent::new(evdev::EventType(1), 330, 0)); // BTN_TOUCH up
+    out.push(evdev::InputEvent::new_now(evdev::EventType::SYNCHRONIZATION, 0, 0));
+    let _ = virt.emit(&out);
+}
+
+struct LoopCtx<'a> {
+    shared: &'a Arc<Shared>,
+    cmd_tx: &'a tokio::sync::mpsc::Sender<(Binding, GestureEvent)>,
+    sig_tx: &'a tokio::sync::mpsc::Sender<String>,
+}
+
+impl<'a> LoopCtx<'a> {
+    fn maybe_log_diag(&self, recognizer: &Recognizer, st: &mut LoopState) {
+        let cfg = self.shared.cfg.read().unwrap();
+        if cfg.debug_tap && recognizer.diag_seq != st.diag_seen {
+            st.diag_seen = recognizer.diag_seq;
+            log(&format!("tap-diag: {}", recognizer.diag));
+        }
+    }
+
+    fn handle(&self, st: &mut LoopState, gev: &GestureEvent) {
+        self.shared.recognized.fetch_add(1, Ordering::Relaxed);
+        let _ = self.sig_tx.try_send(format!("{}|{}", gev.key(), gev.phase));
+        let binding = {
+            let cfg = self.shared.cfg.read().unwrap();
+            if !cfg.enabled {
+                return;
+            }
+            resolve_binding(&cfg, gev)
+        };
+        let Some(binding) = binding else {
+            if gev.phase == "end" {
+                self.shared.executor.release_all();
+            }
+            return;
+        };
+        let action = binding.action.as_str();
+        const CONTINUOUS: &[&str] = &["volume_up", "volume_down", "brightness_up", "brightness_down"];
+        if gev.phase == "repeat" && !binding.repeat
+            && action != "app_next" && action != "app_prev"
+            && !CONTINUOUS.contains(&action)
+        {
+            return;
+        }
+        // trigger modes
+        let mode = binding.step_mode.as_deref().unwrap_or("continuous");
+        if gev.phase == "start" {
+            st.step_last = Some((gev.key(), gev.distance));
+        } else if gev.phase == "repeat" && mode == "once" {
+            return;
+        } else if gev.phase == "repeat" && mode == "step" {
+            let step_px = binding.step_px.unwrap_or(240) as f64;
+            let (last_key, last_dist) = st.step_last.clone().unwrap_or_default();
+            if gev.key() == last_key && (gev.distance - last_dist).abs() < step_px {
+                return;
+            }
+            st.step_last = Some((gev.key(), gev.distance));
+        }
+        // per-binding repeat interval
+        let now_ms = gev.timestamp_ms;
+        if gev.phase == "repeat" {
+            if let Some(rep_ms) = binding.repeat_ms {
+                if rep_ms > 0 {
+                    let last = st.last_dispatch.get(&gev.key()).copied().unwrap_or(-1e18);
+                    if now_ms - last < rep_ms as f64 {
+                        return;
+                    }
+                }
+            }
+        }
+        if ["start", "repeat", "tap"].contains(&gev.phase.as_str()) {
+            st.last_dispatch.insert(gev.key(), now_ms);
+        }
+        let t0 = Instant::now();
+        if self.cmd_tx.blocking_send((binding, gev.clone())).is_ok() {
+            self.shared.loop_dispatched.fetch_add(1, Ordering::Relaxed);
+            let _ = t0;
+        }
+    }
+
+    fn process_frame(
+        &self,
+        st: &mut LoopState,
+        recognizer: &mut Recognizer,
+        virt: &mut Option<evdev::uinput::VirtualDevice>,
+        frame: &[RawEv],
+        ts_ms: f64,
+    ) {
+        let mut gevs: Vec<GestureEvent> = Vec::new();
+        for e in frame {
+            gevs.extend(recognizer.feed(e.t, e.c, e.v, e.ts));
+        }
+        self.maybe_log_diag(recognizer, st);
+        self.shared.frames.store(recognizer.frames, Ordering::Relaxed);
+
+        if virt.is_none() {
+            for g in &gevs {
+                self.handle(st, g);
+            }
+            return;
+        }
+
+        let n = recognizer.active_count();
+        let (bound_any, flush_needed) = {
+            let cfg = self.shared.cfg.read().unwrap();
+            let enabled = cfg.enabled;
+            let is_bound = |g: &GestureEvent| -> bool {
+                if !enabled {
+                    return false;
+                }
+                match resolve_binding(&cfg, g) {
+                    Some(b) => b.action != "none",
+                    None => false,
+                }
+            };
+            let bound = gevs.iter().any(|g| is_bound(g) && (g.phase == "start" || g.phase == "tap"));
+            let _ = bound;
+            (bound, gevs.iter().any(|g| g.phase == "start"))
+        };
+
+        match st.mode {
+            FrameMode::Forward => {
+                if n >= 3 && st.prev_n < 3 {
+                    st.mode = FrameMode::Buffer;
+                    st.buffer = vec![frame.to_vec()];
+                    st.buffer_since = ts_ms;
+                } else if let Some(v) = virt.as_mut() {
+                    write_frame(v, frame);
+                }
+            }
+            FrameMode::Buffer => {
+                st.buffer.push(frame.to_vec());
+                if bound_any {
+                    st.buffer.clear();
+                    st.mode = FrameMode::Suppress;
+                } else if flush_needed || n == 0 || (n > 0 && n < 3)
+                    || ts_ms - st.buffer_since > 1500.0
+                {
+                    let buf = std::mem::take(&mut st.buffer);
+                    if let Some(v) = virt.as_mut() {
+                        for f in &buf {
+                            write_frame(v, f);
+                        }
+                    }
+                    st.mode = FrameMode::Forward;
+                }
+            }
+            FrameMode::Suppress => {
+                if n == 0 {
+                    st.mode = FrameMode::Forward;
+                    st.buffer.clear();
+                    if let Some(v) = virt.as_mut() {
+                        release_all_virtual(v);
+                    }
+                }
+            }
+        }
+        *self.shared.frame_mode.lock().unwrap() = st.mode.as_str().to_string();
+        for g in &gevs {
+            self.handle(st, g);
+        }
+        st.prev_n = n;
+    }
+}
+
+pub fn is_touchpad_candidate(
+    name: &str,
+    direct: bool,
+    pointer_like: bool,
+    has_mt_slot: bool,
+    has_mt_posx: bool,
+) -> bool {
+    if direct || name == VIRTUAL_NAME {
+        return false; // touchscreens (INPUT_PROP_DIRECT) are not touchpads
+    }
+    has_mt_slot && has_mt_posx && pointer_like
+}
+
+fn find_touchpad(cfg: &Config, forced: Option<&str>) -> Option<(PathBuf, evdev::Device)> {
+    if let Some(p) = forced {
+        if let Ok(d) = evdev::Device::open(p) {
+            return Some((PathBuf::from(p), d));
+        }
+        return None;
+    }
+    let mut best: Option<(i32, PathBuf, evdev::Device)> = None;
+    for (path, dev) in evdev::enumerate() {
+        let name = dev.name().unwrap_or("").to_string();
+        if name == VIRTUAL_NAME {
+            continue;
+        }
+        let props = dev.properties();
+        let direct = props.contains(evdev::PropType::DIRECT);
+        let pointer_like = props.contains(evdev::PropType::POINTER)
+            || dev
+                .supported_keys()
+                .map(|keys| keys.contains(evdev::Key(325))) // BTN_TOOL_FINGER
+                .unwrap_or(false);
+        let (mt_slot, mt_posx) = dev
+            .supported_absolute_axes()
+            .map(|axes| {
+                (
+                    axes.contains(evdev::AbsoluteAxisType::ABS_MT_SLOT),
+                    axes.contains(evdev::AbsoluteAxisType::ABS_MT_POSITION_X),
+                )
+            })
+            .unwrap_or((false, false));
+        if !is_touchpad_candidate(&name, direct, pointer_like, mt_slot, mt_posx) {
+            continue;
+        }
+        let low = name.to_lowercase();
+        let mut score = 0;
+        if low.contains("touchpad") || low.contains("trackpad") {
+            score += 10;
+        }
+        if !cfg.device.match_name.is_empty()
+            && low.contains(&cfg.device.match_name.to_lowercase())
+        {
+            score += 20;
+        }
+        if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
+            best = Some((score, path, dev));
+        }
+    }
+    best.map(|(_, p, d)| (p, d))
+}
+
+#[derive(Clone, Copy)]
+pub struct DeviceDims {
+    pub min_x: f64,
+    pub max_x: f64,
+    pub res_x: f64,
+    pub min_y: f64,
+    pub max_y: f64,
+    pub res_y: f64,
+}
+
+impl DeviceDims {
+    pub fn fallback() -> Self {
+        DeviceDims { min_x: 0.0, max_x: 3831.0, res_x: 32.0, min_y: 0.0, max_y: 2424.0, res_y: 32.0 }
+    }
+    pub fn apply_to(&self, cfg: &mut crate::recognizer::RecCfg) {
+        cfg.device_min_x = self.min_x;
+        cfg.device_width = self.max_x;
+        cfg.device_res_x = self.res_x;
+        cfg.device_min_y = self.min_y;
+        cfg.device_height = self.max_y;
+        cfg.device_res_y = self.res_y;
+    }
+}
+
+fn device_dims(dev: &evdev::Device) -> DeviceDims {
+    let fallback = DeviceDims::fallback();
+    let Ok(state) = dev.get_abs_state() else {
+        return fallback;
+    };
+    let axis_vals = |primary: evdev::AbsoluteAxisType, fallback_ax: evdev::AbsoluteAxisType| {
+        for ax in [primary, fallback_ax] {
+            let idx = ax.0 as usize;
+            if idx < state.len() && state[idx].maximum > 0 {
+                return (
+                    state[idx].minimum as f64,
+                    state[idx].maximum as f64,
+                    state[idx].resolution as f64,
+                );
+            }
+        }
+        (0.0, 0.0, 0.0)
+    };
+    let (min_x, max_x, res_x) = axis_vals(
+        evdev::AbsoluteAxisType::ABS_X,
+        evdev::AbsoluteAxisType::ABS_MT_POSITION_X,
+    );
+    let (min_y, max_y, res_y) = axis_vals(
+        evdev::AbsoluteAxisType::ABS_Y,
+        evdev::AbsoluteAxisType::ABS_MT_POSITION_Y,
+    );
+    DeviceDims {
+        min_x,
+        max_x: if max_x > 0.0 { max_x } else { fallback.max_x },
+        res_x,
+        min_y,
+        max_y: if max_y > 0.0 { max_y } else { fallback.max_y },
+        res_y,
+    }
+}
+
+fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::VirtualDevice> {
+    let mut builder = evdev::uinput::VirtualDeviceBuilder::new()?.name(VIRTUAL_NAME);
+    if let Some(keys) = dev.supported_keys() {
+        let set: evdev::AttributeSet<evdev::Key> = keys.iter().collect();
+        builder = builder.with_keys(&set)?;
+    }
+    {
+        let props: evdev::AttributeSet<evdev::PropType> =
+            dev.properties().iter().collect();
+        builder = builder.with_properties(&props)?;
+    }
+    if let Some(axes) = dev.supported_absolute_axes() {
+        let abs_state = dev.get_abs_state()?;
+        for axis in axes.iter() {
+            let idx = axis.0 as usize;
+            let ai = &abs_state[idx];
+            let setup = evdev::UinputAbsSetup::new(
+                axis,
+                evdev::AbsInfo::new(ai.value, ai.minimum, ai.maximum, ai.fuzz, ai.flat, ai.resolution),
+            );
+            builder = builder.with_absolute_axis(&setup)?;
+        }
+    }
+    builder.build()
+}
+
+fn device_loop(
+    mut dev: evdev::Device,
+    virt: Option<evdev::uinput::VirtualDevice>,
+    shared: Arc<Shared>,
+    cmd_tx: tokio::sync::mpsc::Sender<(Binding, GestureEvent)>,
+    sig_tx: tokio::sync::mpsc::Sender<String>,
+    dims: DeviceDims,
+) {
+    use std::os::unix::io::AsRawFd;
+    let raw_fd = dev.as_raw_fd();
+    let dup_fd = match nix::unistd::dup(raw_fd) {
+        Ok(f) => f,
+        Err(e) => {
+            log(&format!("dup failed: {}", e));
+            return;
+        }
+    };
+    // evdev's sync Device does not set O_NONBLOCK (only its tokio stream
+    // does); without it reader.read() blocks forever after draining,
+    // starving poll()-based tap finalization.
+    let _ = nix::fcntl::fcntl(
+        dup_fd,
+        nix::fcntl::FcntlArg::F_SETFL(nix::fcntl::OFlag::O_NONBLOCK),
+    );
+    let mut reader = {
+        use std::os::unix::io::FromRawFd;
+        unsafe { std::fs::File::from_raw_fd(dup_fd) }
+    };
+    let mut recognizer = {
+        let mut rc = shared.cfg.read().unwrap().recognizer;
+        dims.apply_to(&mut rc);
+        {
+            let mut c = shared.cfg.write().unwrap();
+            dims.apply_to(&mut c.recognizer);
+        }
+        Recognizer::new(rc)
+    };
+    let mut st = LoopState::new();
+    let mut virt = virt;
+    let ctx = LoopCtx { shared: &shared, cmd_tx: &cmd_tx, sig_tx: &sig_tx };
+    let mut config_mtime: Option<SystemTime> = std::fs::metadata(&shared.config_path)
+        .and_then(|m| m.modified())
+        .ok();
+    let mut pollfds = [nix::poll::PollFd::new(unsafe { std::os::unix::io::BorrowedFd::borrow_raw(raw_fd) }, nix::poll::PollFlags::POLLIN)];
+    let mut read_buf = vec![0u8; 65536];
+
+    loop {
+        // config reload: mtime change or explicit request via D-Bus
+        let mtime_now = std::fs::metadata(&shared.config_path)
+            .and_then(|m| m.modified())
+            .ok();
+        let reload_flag = shared.reload_requested.swap(false, Ordering::Relaxed);
+        if reload_flag || mtime_now != config_mtime {
+            config_mtime = mtime_now;
+            let mut nc = load_config(&shared.config_path);
+            dims.apply_to(&mut nc.recognizer);
+            recognizer.update_config(nc.recognizer);
+            shared.executor.set_desktop(nc.desktop_preset.clone());
+            *shared.cfg.write().unwrap() = nc;
+            shared.executor.reset_cont();
+            log("config reloaded");
+        }
+
+        // recognizer poll (finalize lifts into silence + corner expiry)
+        let now_ms = epoch_ms();
+        for gev in recognizer.poll(now_ms) {
+            ctx.handle(&mut st, &gev);
+        }
+        ctx.maybe_log_diag(&recognizer, &mut st);
+        // watchdog: never stay in buffer/suppress with no fingers down
+        if st.mode != FrameMode::Forward
+            && recognizer.active_count() == 0
+            && now_ms - recognizer.last_frame_ts > 100.0
+        {
+            if st.mode == FrameMode::Buffer {
+                let buf = std::mem::take(&mut st.buffer);
+                if let Some(v) = virt.as_mut() {
+                    for f in &buf {
+                        write_frame(v, f);
+                    }
+                }
+            }
+            st.mode = FrameMode::Forward;
+            st.buffer.clear();
+            if let Some(v) = virt.as_mut() {
+                release_all_virtual(v);
+            }
+            *shared.frame_mode.lock().unwrap() = "forward".to_string();
+            log("frame-mode watchdog: released stuck buffer/suppress");
+        }
+
+        let ready = match nix::poll::poll(&mut pollfds, nix::poll::PollTimeout::try_from(std::time::Duration::from_millis(25)).unwrap()) {
+            Ok(n) => n > 0,
+            Err(_) => false,
+        };
+        if !ready {
+            continue;
+        }
+        if let Some(rev) = pollfds[0].revents() {
+            if rev.contains(
+                nix::poll::PollFlags::POLLHUP
+                    | nix::poll::PollFlags::POLLERR
+                    | nix::poll::PollFlags::POLLNVAL,
+            ) {
+                log("device hangup/error; ending session for rescan");
+                return;
+            }
+        }
+        if shared.busy.swap(true, Ordering::Relaxed) {
+            continue; // reentrancy guard (should not happen single-threaded)
+        }
+        // drain available events (fd is O_NONBLOCK via evdev crate)
+        use std::io::Read;
+        loop {
+            match reader.read(&mut read_buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    shared.io_calls.fetch_add(1, Ordering::Relaxed);
+                    let mut off = 0usize;
+                    while off + 24 <= n {
+                        let sec = i64::from_le_bytes(read_buf[off..off + 8].try_into().unwrap());
+                        let usec = i64::from_le_bytes(read_buf[off + 8..off + 16].try_into().unwrap());
+                        let t = u16::from_le_bytes(read_buf[off + 16..off + 18].try_into().unwrap());
+                        let c = u16::from_le_bytes(read_buf[off + 18..off + 20].try_into().unwrap());
+                        let v = i32::from_le_bytes(read_buf[off + 20..off + 24].try_into().unwrap());
+                        let ts = sec as f64 * 1000.0 + usec as f64 / 1000.0;
+                        st.pending.push(RawEv { t, c, v, ts });
+                        if t == EV_SYN && c == SYN_REPORT {
+                            let frame = std::mem::take(&mut st.pending);
+                            ctx.process_frame(&mut st, &mut recognizer, &mut virt, &frame, ts);
+                        }
+                        off += 24;
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => {
+                    shared.busy.store(false, Ordering::Relaxed);
+                    log(&format!("device read failed (session ended): {}", e));
+                    return;
+                }
+            }
+        }
+        shared.busy.store(false, Ordering::Relaxed);
+        shared.frames.store(recognizer.frames, Ordering::Relaxed);
+        let _ = &mut dev;
+    }
+}
+
+struct DaemonApi {
+    shared: Arc<Shared>,
+}
+
+#[zbus::interface(name = "io.github.GestureFlow.Daemon")]
+impl DaemonApi {
+    async fn reload(&self) -> bool {
+        match std::fs::read_to_string(&self.shared.config_path) {
+            Ok(text) => {
+                if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+                    self.shared.reload_requested.store(true, Ordering::Relaxed);
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(_) => {
+                self.shared.reload_requested.store(true, Ordering::Relaxed);
+                true
+            }
+        }
+    }
+
+    async fn get_status(&self) -> String {
+        self.shared.status_json()
+    }
+
+    async fn test_gesture(&self, key: String) -> bool {
+        let Some((kind, fingers, dir)) = parse_gesture_key(&key) else {
+            return false;
+        };
+        let now = epoch_ms();
+        let d = dir.clone().unwrap_or_default();
+        let s = if d == "left" || d == "up" { -1.0 } else { 1.0 };
+        let mk = |kind: &str, fingers: u32, dir: &str, phase: &str, dist: f64, ts: f64| GestureEvent {
+            kind: kind.into(),
+            fingers,
+            direction: dir.into(),
+            phase: phase.into(),
+            distance: dist,
+            timestamp_ms: ts,
+        };
+        let evs: Vec<GestureEvent> = match kind.as_str() {
+            "tap" => vec![mk("tap", fingers, "", "tap", 0.0, now)],
+            "cornerdbl" => vec![mk("corner_double", 3, &d, "tap", 0.0, now)],
+            "pinch" => {
+                let ps = if d == "out" { 1.0 } else { -1.0 };
+                vec![
+                    mk("pinch", fingers, &d, "start", ps * 0.12, now),
+                    mk("pinch", fingers, &d, "repeat", ps * 0.40, now + 350.0),
+                    mk("pinch", fingers, &d, "end", ps * 0.40, now + 420.0),
+                ]
+            }
+            "corner" => vec![mk("corner", fingers, &d, "tap", 0.0, now)],
+            _ => vec![
+                mk(&kind, fingers, &d, "start", s * 160.0, now),
+                mk(&kind, fingers, &d, "repeat", s * 620.0, now + 350.0),
+                mk(&kind, fingers, &d, "end", s * 620.0, now + 420.0),
+            ],
+        };
+        for ev in &evs {
+            self.shared.recognized.fetch_add(1, Ordering::Relaxed);
+            if let Some(conn) = &self.shared.conn {
+                let _ = conn
+                    .emit_signal(
+                        None::<&str>,
+                        DBUS_PATH,
+                        DBUS_NAME,
+                        "GestureDetected",
+                        &format!("{}|{}", ev.key(), ev.phase),
+                    )
+                    .await;
+            }
+            let binding = {
+                let cfg = self.shared.cfg.read().unwrap();
+                resolve_binding(&cfg, ev)
+            };
+            if let Some(b) = binding {
+                self.shared.loop_dispatched.fetch_add(1, Ordering::Relaxed);
+                self.shared.executor.dispatch(&b, ev).await;
+            }
+        }
+        true
+    }
+
+    async fn set_enabled(&self, enabled: bool) -> bool {
+        let mut cfg = self.shared.cfg.read().unwrap().clone();
+        cfg.enabled = enabled;
+        match cfg.save(&self.shared.config_path) {
+            Ok(()) => {
+                self.shared.reload_requested.store(true, Ordering::Relaxed);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+fn ensure_session_env() {
+    let uid = unsafe { libc::getuid() };
+    if std::env::var("WAYLAND_DISPLAY").is_err() {
+        if let Ok(entries) = std::fs::read_dir(format!("/run/user/{}", uid)) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with("wayland-") && !name.ends_with(".lock") {
+                    std::env::set_var("WAYLAND_DISPLAY", name);
+                    break;
+                }
+            }
+        }
+    }
+    if std::env::var("DISPLAY").is_err() {
+        if let Ok(entries) = std::fs::read_dir("/tmp/.X11-unix") {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if let Some(n) = name.strip_prefix('X') {
+                    std::env::set_var("DISPLAY", format!(":{}", n));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() {
+    let mut config_path = config::default_config_path();
+    let mut forced_device: Option<String> = None;
+    let mut no_dbus = false;
+    let args: Vec<String> = std::env::args().collect();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--device" if i + 1 < args.len() => {
+                forced_device = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--no-dbus" => {
+                no_dbus = true;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    ensure_session_env();
+
+    if !config_path.exists() {
+        let cfg = Config::default();
+        if cfg.save(&config_path).is_ok() {
+            log(&format!("created default config at {}", config_path.display()));
+        }
+    }
+    let initial_cfg = load_config(&config_path);
+    if forced_device.is_some() {
+        // applied below via find override
+    }
+
+    let conn = zbus::Connection::session().await.ok();
+    let executor = Executor::new(conn.clone()).await;
+    executor.set_desktop(initial_cfg.desktop_preset.clone());
+    let shared = Arc::new(Shared {
+        cfg: RwLock::new(initial_cfg.clone()),
+        config_path: config_path.clone(),
+        device_path: Mutex::new(None),
+        device_name: Mutex::new(None),
+        started: Instant::now(),
+        recognized: AtomicU64::new(0),
+        loop_dispatched: AtomicU64::new(0),
+        frames: AtomicU64::new(0),
+        io_calls: AtomicU64::new(0),
+        busy: AtomicBool::new(false),
+        frame_mode: Mutex::new("forward".into()),
+        reload_requested: AtomicBool::new(false),
+        executor: executor.clone(),
+        conn: conn.clone(),
+    });
+
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<(Binding, GestureEvent)>(64);
+    let (sig_tx, mut sig_rx) = tokio::sync::mpsc::channel::<String>(64);
+    {
+        let ex = executor.clone();
+        tokio::spawn(async move {
+            while let Some((binding, event)) = cmd_rx.recv().await {
+                ex.dispatch(&binding, &event).await;
+            }
+        });
+    }
+    if let Some(c) = conn.clone() {
+        tokio::spawn(async move {
+            while let Some(info) = sig_rx.recv().await {
+                let _ = c
+                    .emit_signal(None::<&str>, DBUS_PATH, DBUS_NAME, "GestureDetected", &info)
+                    .await;
+            }
+        });
+    }
+
+    // Device session thread: find -> grab -> run; on fatal device errors
+    // (ENODEV after suspend/resume, disconnect) release and rescan.
+    {
+        let shared2 = shared.clone();
+        let forced0 = forced_device.clone();
+        std::thread::spawn(move || loop {
+            let (dev_path, mut dev) = loop {
+                let cfg_now = shared2.cfg.read().unwrap().clone();
+                let forced = forced0.clone().or_else(|| cfg_now.device.path.clone());
+                match find_touchpad(&cfg_now, forced.as_deref()) {
+                    Some(x) => break x,
+                    None => {
+                        log("no touchpad found; retrying in 2s");
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                    }
+                }
+            };
+            let dims = device_dims(&dev);
+            let dev_name = dev.name().unwrap_or("").to_string();
+            *shared2.device_path.lock().unwrap() = Some(dev_path.display().to_string());
+            *shared2.device_name.lock().unwrap() = Some(dev_name.clone());
+            let want_grab = {
+                let c = shared2.cfg.read().unwrap();
+                c.device.grab && c.device.virtual_forward
+            };
+            let mut virt: Option<evdev::uinput::VirtualDevice> = None;
+            let mut grabbing = false;
+            if want_grab {
+                match create_virtual(&dev) {
+                    Ok(v) => {
+                        virt = Some(v);
+                        match dev.grab() {
+                            Ok(()) => {
+                                grabbing = true;
+                                log(&format!(
+                                    "grab+virtual forwarding active: {} @ {}",
+                                    dev_name,
+                                    dev_path.display()
+                                ));
+                            }
+                            Err(e) => {
+                                log(&format!("grab failed ({}); continuing passive", e));
+                                virt = None;
+                            }
+                        }
+                    }
+                    Err(e) => log(&format!("virtual setup failed ({}); continuing passive", e)),
+                }
+            }
+            if !grabbing {
+                log(&format!("listening (passive): {} @ {}", dev_name, dev_path.display()));
+            }
+            device_loop(dev, virt, shared2.clone(), cmd_tx.clone(), sig_tx.clone(), dims);
+            log("device session ended (suspend/disconnect?); rescanning in 2s");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+    }
+
+    if !no_dbus {
+        match build_dbus_connection(shared.clone()).await {
+            Ok(()) => log("D-Bus API ready"),
+            Err(e) => log(&format!("D-Bus API unavailable: {}", e)),
+        }
+    }
+
+    log("running (Ctrl+C / SIGTERM to stop)");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = async { match term.as_mut() { Some(t) => { t.recv().await; }, None => std::future::pending::<()>().await } } => {}
+    }
+    log("shutting down");
+    executor.shutdown();
+    std::process::exit(0);
+}
+
+async fn build_dbus_connection(shared: Arc<Shared>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let api = DaemonApi { shared };
+    let _conn = zbus::connection::Builder::session()?
+        .name(DBUS_NAME)?
+        .serve_at(DBUS_PATH, api)?
+        .build()
+        .await?;
+    // keep the connection alive for the process lifetime by leaking it
+    // into a static (the process runs until signalled).
+    Box::leak(Box::new(_conn));
+    Ok(())
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::is_touchpad_candidate;
+
+    #[test]
+    fn rejects_touchscreens() {
+        assert!(!is_touchpad_candidate("ELAN Touchpad", true, true, true, true));
+        assert!(!is_touchpad_candidate("Goodix Touchscreen", true, false, true, true));
+    }
+
+    #[test]
+    fn accepts_touchpads() {
+        assert!(is_touchpad_candidate("ELAN0787:00 04F3:321A Touchpad", false, true, true, true));
+        assert!(is_touchpad_candidate("Synaptics TM3276", false, true, true, true)); // BTN_TOOL_FINGER counts as pointer-like
+        assert!(!is_touchpad_candidate("Generic Device", false, false, true, true));
+        assert!(!is_touchpad_candidate("Some Mouse", false, true, false, true));
+        assert!(!is_touchpad_candidate("GestureFlow Virtual Touchpad", false, true, true, true));
+    }
+}

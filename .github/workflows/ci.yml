@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Build
+        working-directory: rust-daemon
+        run: cargo build --release
+      - name: Unit tests
+        working-directory: rust-daemon
+        run: cargo test --release
+      - name: Clippy (deny warnings)
+        working-directory: rust-daemon
+        run: cargo clippy --release -- -D warnings
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Recognizer unit tests
+        run: python3 -m unittest tests.test_recognizer -v
