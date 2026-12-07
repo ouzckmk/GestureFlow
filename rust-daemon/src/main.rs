@@ -760,6 +760,10 @@ async fn main() {
     let mut forced_device: Option<String> = None;
     let mut no_dbus = false;
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("gestureflow-daemon {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {

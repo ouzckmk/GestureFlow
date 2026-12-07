@@ -678,7 +678,12 @@ def main(argv=None):
     ap.add_argument("--device", default=None, help="force evdev path")
     ap.add_argument("--no-dbus", action="store_true")
     ap.add_argument("--diag", action="store_true", help="print diagnostics and exit")
+    ap.add_argument("--version", action="store_true", help="print version and exit")
     args = ap.parse_args(argv)
+    if args.version:
+        from . import __version__
+        print(f"gestureflow-daemon {__version__}")
+        return 0
     if args.diag:
         return run_diag(args.config or config_mod.CONFIG_PATH)
     d = Daemon(config_path=args.config, device_path=args.device, no_dbus=args.no_dbus)

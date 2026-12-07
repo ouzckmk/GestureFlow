@@ -1,6 +1,7 @@
 # Rust build artifacts
 rust-daemon/target/
 target/
+dist/
 
 # Python
 __pycache__/
