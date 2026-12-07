@@ -1,40 +1,24 @@
 # GestureFlow
 
-Low-latency Linux touchpad gesture daemon with a GTK3 configurator:
-2–5 finger swipes, pinches, taps and corner double-taps mapped to volume,
-brightness, window/workspace switching, commands, shortcuts and app launches.
+Simple touchpad gestures for Linux. Swipe, pinch and tap your way to
+volume, brightness, windows and more — with a small Rust daemon and a
+simple settings app.
 
-> **Beta / hardware note:** GestureFlow was developed and tested on
-> Pop!_OS 26.04 (COSMIC) with an ELAN I2C touchpad. It aims to work on any
-> Linux desktop and any MT-protocol-B touchpad (device sizes and resolution
-> are read from the hardware), but testing on other distros, desktops and
-> touchpad models is very welcome — please open an issue with your
-> `libinput list-devices` output if something behaves differently.
+> **Beta / hardware note:** Developed and tested on Pop!_OS 26.04 (COSMIC)
+> with an ELAN touchpad. It is built to work on any Linux desktop and
+> MT-protocol-B touchpad — reports from other setups are very welcome
+> (please include `libinput list-devices` output).
 
 ## Features
 
-- **Gestures:** 2/3/4/5-finger swipes (left/right/up/down), pinches
-  (in/out), taps, and **corner double-taps** (four corners, any finger count)
-- **Direction reversal without lifting** — swipe back mid-gesture and the
-  opposite action takes over from the current value
-- **Smooth continuous control** for volume/brightness: the value follows
-  finger travel at full hardware precision, with rubber-band overshoot
-  compression and flick inertia on release
-- **Trigger modes** per gesture: Continuous, Step-by-step (adjustable step
-  distance), or Once per gesture — for precise app/workspace switching
-- **Detection presets:** Very Fast / Normal / Slow response profiles
-- **Presets for actions:** volume, brightness, app switching (Alt+Tab),
-  workspace switching, window close/maximize/minimize, media keys,
-  launching apps, running commands, arbitrary shortcuts
-- **Desktop presets** (COSMIC / GNOME / KDE Plasma) for
-  window/workspace shortcut combinations
-- **Low overhead:** the Rust daemon idles blocked in `poll()` (≈5 MB RSS,
-  0% CPU); the GTK configurator only runs on demand. Settings hot-reload —
-  no service restart needed.
-- **No sudo at runtime:** evdev grab + a virtual touchpad let bound
-  gestures suppress the desktop's native handling (e.g. COSMIC's 4-finger
-  workspace swipe) while pointer movement, tapping and two-finger scroll
-  keep working through the virtual device.
+- Swipes, pinches, taps and corner double-taps with 2–5 fingers —
+  every action can be reassigned
+- Volume and brightness follow your fingers smoothly; swipe back
+  mid-gesture to reverse without lifting
+- Precise stepping for app/workspace switching, adjustable per gesture
+- Response presets (Very Fast / Normal / Slow) and desktop presets
+  (COSMIC / GNOME / KDE Plasma)
+- Lightweight: ~5 MB RAM at idle, settings apply instantly
 
 ## Default gestures
 
