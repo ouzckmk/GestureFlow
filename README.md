@@ -31,6 +31,15 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 ## Install
 
+**Option A — .deb package** (from the [latest release](https://github.com/ouzckmk/GestureFlow/releases)):
+
+```bash
+sudo apt install ./gestureflow_1.0.0_amd64.deb
+systemctl --user enable --now gestureflow.service
+```
+
+**Option B — from source:**
+
 ```bash
 # Ubuntu / Pop!_OS
 sudo apt install python3-gi python3-evdev pulseaudio-utils brightnessctl cargo
