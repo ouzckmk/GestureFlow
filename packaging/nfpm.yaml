@@ -38,7 +38,7 @@ contents:
   - src: packaging/gestureflow.service
     dst: /usr/lib/systemd/user/gestureflow.service
   - src: data/99-gestureflow.rules
-    dst: /lib/udev/rules.d/99-gestureflow.rules
+    dst: /usr/lib/udev/rules.d/99-gestureflow.rules
   - src: config/default.json
     dst: /usr/share/gestureflow/config/default.json
   - src: README.md

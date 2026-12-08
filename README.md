@@ -18,15 +18,6 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 ![Switching finger counts and corners](docs/assets/demo.gif)
 
-<details>
-<summary>More screenshots</summary>
-
-![Corners tab](docs/assets/settings-corners.png)
-
-![Service Status tab](docs/assets/settings-service.png)
-
-</details>
-
 ## Features
 
 - Swipes, pinches, taps and corner double-taps with 2–5 fingers —
@@ -78,7 +69,7 @@ cd GestureFlow/packaging/aur && makepkg -si
 
 ```bash
 # Ubuntu / Pop!_OS
-sudo apt install python3-gi pulseaudio-utils brightnessctl cargo
+sudo apt install python3-gi gir1.2-gtk-3.0 pulseaudio-utils brightnessctl cargo
 # Fedora:  sudo dnf install python3-gobject pulseaudio-utils brightnessctl cargo
 # Arch:    sudo pacman -S python-gobject pulseaudio-utils brightnessctl cargo
 
@@ -106,7 +97,7 @@ gestures then apply too.
 
 ## Compatibility & Status
 
-`v1.1.0` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
+`v1.2.0` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
 only. Other distros, desktop environments (GNOME/KDE presets are
 provided but less tested) and touchpad models (Synaptics, Alps, Apple
 Magic Trackpad, ...) are expected to mostly work, but may have rough

@@ -5,12 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Added
 
 - Multi-distro Linux packaging: Fedora/openSUSE `.rpm` packages built
   with nfpm (`packaging/nfpm.yaml`, `scripts/build-rpm.sh`) and an Arch
   Linux `PKGBUILD` under `packaging/aur/`. Tagged releases now attach
   both `.deb` and `.rpm` artifacts with an updated `SHA256SUMS.txt`.
+- Automated package-install smoke tests in CI and the release workflow:
+  `.deb` installs are verified in a clean Ubuntu 24.04 container and
+  `.rpm` installs in a clean Fedora container before publishing.
+
+### Changed
+
+- The systemd user service description is now distro-agnostic
+  (`GestureFlow touchpad gesture daemon`).
 
 ### Removed
 
@@ -18,6 +28,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   were removed; the Rust daemon is now the only implementation for
   gesture recognition and execution. The lightweight GTK3 configurator
   remains unchanged in behavior.
+
+### Fixed
+
+- Debian package dependency fix: clean Ubuntu installs now pull
+  `gir1.2-gtk-3.0` so the GTK3 configurator imports correctly.
 
 ## [1.1.0] - 2026-12-08
 

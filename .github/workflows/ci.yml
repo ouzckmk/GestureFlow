@@ -74,7 +74,7 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install -y ./gestureflow_*_amd64.deb
             gestureflow-daemon --version
             PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
-            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/udev/rules.d/99-gestureflow.rules || test -f /lib/udev/rules.d/99-gestureflow.rules
             test -f /usr/lib/systemd/user/gestureflow.service
             test -f /usr/lib/gestureflow/gestureflow/gui/app.py
           '
@@ -85,7 +85,7 @@ jobs:
             dnf install -y ./gestureflow-*.x86_64.rpm
             gestureflow-daemon --version
             PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
-            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/udev/rules.d/99-gestureflow.rules || test -f /lib/udev/rules.d/99-gestureflow.rules
             test -f /usr/lib/systemd/user/gestureflow.service
             test -f /usr/lib/gestureflow/gestureflow/gui/app.py
           '
