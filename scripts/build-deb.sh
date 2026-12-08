@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build dist/gestureflow_1.0.0_amd64.deb (system-wide install layout).
+# Build dist/gestureflow_<version>_amd64.deb (system-wide install layout).
 # Requires: cargo, dpkg-deb. Run from anywhere; paths resolve from this script.
 set -e
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
