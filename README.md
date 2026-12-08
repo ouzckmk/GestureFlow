@@ -18,6 +18,15 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 ![Switching finger counts and corners](docs/assets/demo.gif)
 
+<details>
+<summary>More screenshots</summary>
+
+![Corners tab](docs/assets/settings-corners.png)
+
+![Service Status tab](docs/assets/settings-service.png)
+
+</details>
+
 ## Features
 
 - Swipes, pinches, taps and corner double-taps with 2–5 fingers —

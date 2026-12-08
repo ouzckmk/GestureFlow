@@ -9,7 +9,7 @@ DBUS_PATH = "/io/github/GestureFlow/Daemon"
 DBUS_IFACE = "io.github.GestureFlow.Daemon"
 
 ACTION_LABELS = {
-    "none": "— Yok —",
+    "none": "— None —",
     "volume_up": "Volume Up",
     "volume_down": "Volume Down",
     "mute": "Mute / Unmute",
@@ -78,7 +78,7 @@ def gesture_key(fingers, col_id):
 
 def binding_summary(binding):
     if not binding or binding.get("action") in (None, "none"):
-        return "Yok"
+        return "None"
     label = ACTION_LABELS.get(binding["action"], binding["action"])
     extra = ""
     if binding["action"] == "launch":
