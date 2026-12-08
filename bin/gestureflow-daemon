@@ -3,4 +3,4 @@
 # the project dir is found regardless of the caller's working directory.
 SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
-PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -u -m gestureflow.daemon "$@"
+exec "$DIR/rust-daemon/target/release/gestureflow-daemon" "$@"

@@ -1,0 +1,119 @@
+"""Focused tests for the Python config/models used by the GTK GUI."""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from gestureflow import config as config_mod
+from gestureflow.models import (
+    ACTION_TYPES,
+    SHORTCUT_KEY_NAMES,
+    all_gesture_keys,
+    parse_gesture_key,
+)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_default_config_returns_independent_copies(self):
+        cfg = config_mod.default_config()
+        cfg["recognizer"]["swipe_start_px"] = 123
+        cfg["bindings"]["tap_2"] = {"action": "mute"}
+
+        fresh = config_mod.default_config()
+        self.assertEqual(fresh["recognizer"]["swipe_start_px"],
+                         config_mod.DEFAULT_RECOGNIZER["swipe_start_px"])
+        self.assertEqual(fresh["bindings"]["tap_2"]["action"], "media_play_pause")
+
+    def test_merge_config_rejects_non_dict_and_invalid_recognizer_values(self):
+        self.assertEqual(config_mod.merge_config(None), config_mod.default_config())
+        cfg = config_mod.merge_config({
+            "recognizer": {
+                "swipe_start_px": 42,
+                "tap_max_ms": True,
+                "unknown_key": 1,
+                "pinch_step_ratio": "fast",
+            }
+        })
+        self.assertEqual(cfg["recognizer"]["swipe_start_px"], 42)
+        self.assertEqual(cfg["recognizer"]["tap_max_ms"],
+                         config_mod.DEFAULT_RECOGNIZER["tap_max_ms"])
+        self.assertNotIn("unknown_key", cfg["recognizer"])
+        self.assertEqual(cfg["recognizer"]["pinch_step_ratio"],
+                         config_mod.DEFAULT_RECOGNIZER["pinch_step_ratio"])
+
+    def test_merge_config_validates_bindings(self):
+        cfg = config_mod.merge_config({
+            "bindings": {
+                "tap_2": {"action": "command", "command": "true"},
+                "bogus_key": {"action": "mute"},
+                "tap_3": {"action": "not_an_action"},
+                "swipe_3_left": {
+                    "action": "workspace_goto",
+                    "workspace": 99,
+                    "step_px": 5000,
+                    "gain": 99,
+                    "repeat_ms": -1,
+                },
+            }
+        })
+        self.assertEqual(cfg["bindings"]["tap_2"],
+                         {"action": "command", "command": "true"})
+        self.assertNotIn("bogus_key", cfg["bindings"])
+        self.assertNotIn("tap_3", cfg["bindings"])
+        goto = cfg["bindings"]["swipe_3_left"]
+        self.assertEqual(goto["workspace"], 9)
+        self.assertEqual(goto["step_px"], 1000)
+        self.assertEqual(goto["gain"], 5.0)
+        self.assertNotIn("repeat_ms", goto)
+
+    def test_save_and_load_config_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            cfg = config_mod.default_config()
+            cfg["enabled"] = False
+            cfg["bindings"]["tap_2"] = {"action": "command", "command": "true"}
+            config_mod.save_config(cfg, path)
+            loaded = config_mod.load_config(path)
+        self.assertFalse(loaded["enabled"])
+        self.assertEqual(loaded["bindings"]["tap_2"]["command"], "true")
+
+
+class ModelsTest(unittest.TestCase):
+    def test_all_gesture_keys_are_unique_and_complete(self):
+        keys = all_gesture_keys()
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertIn("swipe_5_down", keys)
+        self.assertIn("pinch_2_in", keys)
+        self.assertIn("tap_4", keys)
+        self.assertIn("corner_3_bottom_right", keys)
+        self.assertIn("cornerdbl_top_left", keys)
+
+    def test_parse_gesture_key(self):
+        self.assertEqual(parse_gesture_key("swipe_3_left"), ("swipe", 3, "left"))
+        self.assertEqual(parse_gesture_key("pinch_4_out"), ("pinch", 4, "out"))
+        self.assertEqual(parse_gesture_key("tap_2"), ("tap", 2, None))
+        self.assertEqual(parse_gesture_key("corner_5_top_right"),
+                         ("corner", 5, "top_right"))
+        self.assertEqual(parse_gesture_key("cornerdbl_bottom_left"),
+                         ("cornerdbl", 0, "bottom_left"))
+        self.assertIsNone(parse_gesture_key("swipe_1_left"))
+        self.assertIsNone(parse_gesture_key("swipe_3_sideways"))
+        self.assertIsNone(parse_gesture_key("cornerdbl_middle"))
+        self.assertIsNone(parse_gesture_key("tap_2_extra"))
+
+    def test_shortcut_key_names_cover_rust_daemon_names(self):
+        for name in ("super", "ctrl", "alt", "shift", "t", "7", "f12",
+                     "xf86audioplay", "=", "pageup"):
+            self.assertIn(name, SHORTCUT_KEY_NAMES)
+        self.assertNotIn("boguskey", SHORTCUT_KEY_NAMES)
+
+    def test_action_types_include_gui_actions(self):
+        for action in ("none", "volume_up", "workspace_goto", "shortcut",
+                       "media_play_pause"):
+            self.assertIn(action, ACTION_TYPES)
+
+
+if __name__ == "__main__":
+    unittest.main()

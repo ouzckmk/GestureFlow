@@ -1,0 +1,15 @@
+post_install() {
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger 2>/dev/null || true
+  echo "GestureFlow installed."
+  echo "Add your user to the 'input' group (sudo usermod -aG input \$USER) and re-login,"
+  echo "then enable the service: systemctl --user enable --now gestureflow"
+}
+
+post_upgrade() {
+  post_install
+}
+
+post_remove() {
+  udevadm control --reload-rules 2>/dev/null || true
+}

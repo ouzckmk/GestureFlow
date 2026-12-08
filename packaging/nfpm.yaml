@@ -1,0 +1,49 @@
+name: gestureflow
+arch: amd64
+platform: linux
+version: "${VERSION}"
+maintainer: "Oğuzhan Çakmak <ouzckmk06@gmail.com>"
+description: |
+  Simple touchpad gestures for Linux — volume, brightness, windows and more.
+  Low-latency touchpad gesture daemon (Rust) with a GTK3 configurator:
+  2-5 finger swipes, pinches, taps and corner double-taps.
+homepage: "https://github.com/ouzckmk/GestureFlow"
+license: "MIT"
+depends:
+  - python3
+  - python3-gobject
+  - gtk3
+recommends:
+  - pulseaudio-utils
+  - brightnessctl
+contents:
+  - src: rust-daemon/target/release/gestureflow-daemon
+    dst: /usr/lib/gestureflow/gestureflow-daemon-bin
+    file_info:
+      mode: 0o755
+  - src: dist/rpm-stage/usr/lib/gestureflow/gestureflow
+    dst: /usr/lib/gestureflow/gestureflow
+  - src: packaging/bin/gestureflow-daemon
+    dst: /usr/bin/gestureflow-daemon
+    file_info:
+      mode: 0o755
+  - src: packaging/bin/gestureflow-gui
+    dst: /usr/bin/gestureflow-gui
+    file_info:
+      mode: 0o755
+  - src: packaging/gestureflow.desktop
+    dst: /usr/share/applications/gestureflow.desktop
+  - src: data/gestureflow.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/gestureflow.svg
+  - src: packaging/gestureflow.service
+    dst: /usr/lib/systemd/user/gestureflow.service
+  - src: data/99-gestureflow.rules
+    dst: /lib/udev/rules.d/99-gestureflow.rules
+  - src: config/default.json
+    dst: /usr/share/gestureflow/config/default.json
+  - src: README.md
+    dst: /usr/share/doc/gestureflow/README.md
+  - src: LICENSE
+    dst: /usr/share/doc/gestureflow/copyright
+scripts:
+  postinstall: packaging/postinstall.sh

@@ -42,5 +42,5 @@ jobs:
           python-version: "3.x"
       - name: Compile all sources
         run: python3 -m compileall -q gestureflow tests
-      - name: Recognizer unit tests
-        run: python3 -m unittest tests.test_recognizer -v
+      - name: GUI/config unit tests
+        run: python3 -m unittest tests.test_config_models tests.test_gui_imports -v

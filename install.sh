@@ -29,24 +29,16 @@ for f in gestureflow-daemon gestureflow-gui; do
   ln -sf "$PROJECT_DIR/bin/$f" "$BIN_DIR/$f"
 done
 
-# 4) Build the Rust daemon if cargo is available; fall back to Python unit
+# 4) Build the Rust daemon (the only daemon implementation)
 UNIT_SRC="$PROJECT_DIR/systemd/gestureflow.service"
 CARGO_BIN=""
 for c in "$HOME/.cargo/bin/cargo" "$(command -v cargo 2>/dev/null)"; do
   if [ -n "$c" ] && [ -x "$c" ]; then CARGO_BIN="$c"; break; fi
 done
-if [ -n "$CARGO_BIN" ]; then
-  echo "Building Rust daemon (cargo build --release)..."
-  if (cd "$PROJECT_DIR/rust-daemon" && "$CARGO_BIN" build --release); then
-    echo "Rust daemon ready."
-  else
-    echo "WARNING: Rust build failed; falling back to the Python daemon unit."
-    UNIT_SRC="$PROJECT_DIR/systemd/gestureflow-python.service"
-  fi
-else
-  echo "cargo not found; using the Python daemon unit."
-  UNIT_SRC="$PROJECT_DIR/systemd/gestureflow-python.service"
-fi
+[ -n "$CARGO_BIN" ] || { echo "ERROR: cargo not found (needed for the Rust daemon)"; exit 1; }
+echo "Building Rust daemon (cargo build --release)..."
+(cd "$PROJECT_DIR/rust-daemon" && "$CARGO_BIN" build --release)
+echo "Rust daemon ready."
 
 # 5) systemd user unit
 mkdir -p "$UNIT_DIR"
@@ -78,4 +70,3 @@ systemctl --user --no-pager status gestureflow.service | head -12 || true
 echo ""
 echo "Settings GUI:  gestureflow-gui   (or from your app menu: GestureFlow)"
 echo "Logs:          journalctl --user -u gestureflow -f"
-echo "Diagnostics:   gestureflow-daemon --diag"

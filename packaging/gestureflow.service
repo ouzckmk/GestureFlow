@@ -1,11 +1,11 @@
 [Unit]
-Description=GestureFlow touchpad gesture daemon (Pop!_OS/COSMIC) - Python fallback
+Description=GestureFlow touchpad gesture daemon (Pop!_OS/COSMIC)
 After=graphical-session.target
 Wants=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=__PROJECT_DIR__/bin/gestureflow-daemon
+ExecStart=/usr/bin/gestureflow-daemon
 Restart=on-failure
 RestartSec=2
 Nice=-5

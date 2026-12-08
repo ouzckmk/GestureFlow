@@ -4,7 +4,7 @@ import shutil
 
 from gi.repository import Gdk, Gio, Gtk
 
-from ..actions import keymap
+from ..models import SHORTCUT_KEY_NAMES
 from .common import ACTION_LABELS, list_apps, _service_reason
 
 class ActionEditor(Gtk.Dialog):
@@ -289,7 +289,7 @@ class ActionEditor(Gtk.Dialog):
             if not text:
                 reason = "Shortcut cannot be empty: type a combination or use Capture Keys."
             else:
-                known = keymap()
+                known = SHORTCUT_KEY_NAMES
                 for tok in text.replace("-", "+").split("+"):
                     t = tok.strip().lower()
                     if t and t not in known:

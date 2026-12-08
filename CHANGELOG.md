@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Multi-distro Linux packaging: Fedora/openSUSE `.rpm` packages built
+  with nfpm (`packaging/nfpm.yaml`, `scripts/build-rpm.sh`) and an Arch
+  Linux `PKGBUILD` under `packaging/aur/`. Tagged releases now attach
+  both `.deb` and `.rpm` artifacts with an updated `SHA256SUMS.txt`.
+
+### Removed
+
+- The deprecated Python fallback daemon and its separate systemd unit
+  were removed; the Rust daemon is now the only implementation for
+  gesture recognition and execution. The lightweight GTK3 configurator
+  remains unchanged in behavior.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

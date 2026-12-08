@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GestureFlow — Touchpad Gestures
+Comment=Configure Pop!_OS/COSMIC touchpad gestures
+Exec=/usr/bin/gestureflow-gui
+Icon=gestureflow
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true

@@ -52,35 +52,46 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 ## Install
 
-**Option A — .deb package:** download the `.deb` from the
+**Debian / Ubuntu / Pop!_OS (.deb):** download the `.deb` from the
 [latest release](https://github.com/ouzckmk/GestureFlow/releases/latest), then:
 
 ```bash
 sudo apt install ./gestureflow_*_amd64.deb
-systemctl --user enable --now gestureflow.service
 ```
 
-**Option B — from source:**
+**Fedora / openSUSE (.rpm):** download the `.rpm` from the
+[latest release](https://github.com/ouzckmk/GestureFlow/releases/latest), then:
+
+```bash
+sudo dnf install ./gestureflow-*.x86_64.rpm
+# openSUSE: sudo zypper install ./gestureflow-*.x86_64.rpm
+```
+
+**Arch Linux (PKGBUILD):**
+
+```bash
+git clone https://github.com/ouzckmk/GestureFlow.git
+cd GestureFlow/packaging/aur && makepkg -si
+```
+
+**From source (any Linux distro):**
 
 ```bash
 # Ubuntu / Pop!_OS
-sudo apt install python3-gi python3-evdev pulseaudio-utils brightnessctl cargo
-# Fedora:  sudo dnf install python3-gobject python3-evdev pulseaudio-utils brightnessctl cargo
-# Arch:    sudo pacman -S python-gobject python-evdev pulseaudio-utils brightnessctl cargo
+sudo apt install python3-gi pulseaudio-utils brightnessctl cargo
+# Fedora:  sudo dnf install python3-gobject pulseaudio-utils brightnessctl cargo
+# Arch:    sudo pacman -S python-gobject pulseaudio-utils brightnessctl cargo
 
 git clone https://github.com/ouzckmk/GestureFlow.git && cd GestureFlow
-sudo usermod -aG input $USER   # then log out and back in
 ./install.sh
 ```
 
-If `/dev/uinput` is not writable, install the bundled udev rule:
-
-```bash
-sudo install -m 644 data/99-gestureflow.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-Then open **GestureFlow** from your app menu (or run `gestureflow-gui`).
+After a package install, enable the service with
+`systemctl --user enable --now gestureflow`. Your user also needs to be in
+the `input` group (`sudo usermod -aG input $USER`), followed by logging out
+and back in. If `/dev/uinput` is not writable after a source install, install
+the bundled udev rule from `data/99-gestureflow.rules` and reload udev. Then
+open **GestureFlow** from your app menu (or run `gestureflow-gui`).
 
 ## Security & Permissions
 
@@ -105,7 +116,6 @@ with your `libinput list-devices` output if something behaves differently.
 ## Troubleshooting
 
 ```bash
-gestureflow-daemon --diag                  # device, permissions, session checks
 journalctl --user -u gestureflow -f        # live logs
 ```
 
@@ -124,7 +134,7 @@ and restart the service.
 
 ```bash
 cd rust-daemon && cargo test --release && cargo build --release
-python3 -m unittest tests.test_recognizer -v
+python3 -m unittest tests.test_config_models tests.test_gui_imports -v
 python3 tests/test_e2e.py    # synthetic-touchpad end-to-end test
 ```
 

@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-daemon
@@ -25,22 +27,42 @@ jobs:
         working-directory: rust-daemon
         run: cargo test --release
 
-      - name: Python tests
-        run: python3 -m unittest tests.test_recognizer -v
+      - name: Rust clippy (deny warnings)
+        working-directory: rust-daemon
+        run: cargo clippy --release -- -D warnings
+
+      - name: Python checks and tests
+        run: |
+          python3 -m compileall -q gestureflow tests
+          python3 -m unittest tests.test_config_models tests.test_gui_imports -v
 
       - name: Build .deb package
         run: ./scripts/build-deb.sh
 
+      - name: Install nfpm
+        run: |
+          curl -sL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz -o /tmp/nfpm.tar.gz
+          tar xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
+
+      - name: Build .rpm package
+        run: VERSION="${GITHUB_REF_NAME#v}" ./scripts/build-rpm.sh
+
+      - name: Verify artifacts
+        run: |
+          dpkg-deb -c dist/gestureflow_*.deb >/dev/null
+          ls dist/gestureflow-*.x86_64.rpm
+
       - name: Generate SHA256SUMS.txt
         working-directory: dist
-        run: sha256sum gestureflow_*.deb > SHA256SUMS.txt
+        run: sha256sum gestureflow_*.deb gestureflow-*.rpm > SHA256SUMS.txt
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ github.ref_name }}" \
-            dist/gestureflow_*.deb dist/SHA256SUMS.txt \
+            dist/gestureflow_*.deb dist/gestureflow-*.rpm dist/SHA256SUMS.txt \
             --title "GestureFlow ${{ github.ref_name }}" \
             --generate-notes \
             --verify-tag

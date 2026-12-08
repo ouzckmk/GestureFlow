@@ -688,6 +688,11 @@ mod tests {
             .map(|i| (cx + (i as f64 - (n as f64 - 1.0) / 2.0) * 300.0, cy))
             .collect()
     }
+    fn spread_gap(n: usize, cx: f64, cy: f64, gap: f64) -> Vec<(f64, f64)> {
+        (0..n)
+            .map(|i| (cx + (i as f64 - (n as f64 - 1.0) / 2.0) * gap, cy))
+            .collect()
+    }
     fn shift(pts: &[(f64, f64)], dx: f64, dy: f64) -> Vec<(f64, f64)> {
         pts.iter().map(|(x, y)| (x + dx, y + dy)).collect()
     }
@@ -811,6 +816,10 @@ mod tests {
                 .map(|e| (e.key(), e.phase.clone()))
                 .collect::<Vec<_>>()
         );
+        // signed distance: the reversal step back toward the anchor is <170
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "swipe_4_left" && e.distance < 170.0));
     }
 
     #[test]
@@ -841,6 +850,173 @@ mod tests {
         let taps: Vec<_> = out.iter().filter(|e| e.phase == "tap").collect();
         assert_eq!(taps.len(), 1);
         assert_eq!(taps[0].key(), "tap_3");
+    }
+
+    #[test]
+    fn swipe_down_2() {
+        let mut h = Harness::new();
+        let evs = h.swipe(2, 0.0, 400.0);
+        assert!(evs.iter().any(|e| e.key() == "swipe_2_down"));
+    }
+
+    #[test]
+    fn diagonal_does_not_lock() {
+        let mut h = Harness::new();
+        let evs = h.swipe(3, 300.0, 300.0);
+        assert!(evs.iter().all(|e| e.phase != "start"), "{evs:?}");
+    }
+
+    #[test]
+    fn center_tap_is_plain_tap() {
+        let mut h = Harness::new();
+        h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        let evs = h.release();
+        let taps: Vec<_> = evs.iter().filter(|e| e.phase == "tap").collect();
+        assert_eq!(taps.len(), 1);
+        assert_eq!(taps[0].key(), "tap_3");
+    }
+
+    #[test]
+    fn long_press_is_not_tap() {
+        let mut h = Harness::new();
+        h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        for _ in 0..30 {
+            h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        }
+        let evs = h.release();
+        assert!(evs.iter().all(|e| e.phase != "tap"));
+    }
+
+    #[test]
+    fn pinch_in() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread_gap(2, 1900.0, 1200.0, 600.0), 16.0);
+        evs.extend(h.step(&spread_gap(2, 1900.0, 1200.0, 350.0), 16.0));
+        evs.extend(h.release());
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "pinch_2_in" && e.phase == "start"),
+            "{evs:?}"
+        );
+    }
+
+    #[test]
+    fn pinch_reversal_without_lifting() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread_gap(2, 1900.0, 1200.0, 300.0), 16.0);
+        evs.extend(h.step(&spread_gap(2, 1900.0, 1200.0, 520.0), 16.0));
+        evs.extend(h.step(&spread_gap(2, 1900.0, 1200.0, 400.0), 16.0));
+        evs.extend(h.step(&spread_gap(2, 1900.0, 1200.0, 240.0), 16.0));
+        evs.extend(h.release());
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "pinch_2_out" && e.phase == "start"));
+        assert!(evs.iter().any(|e| e.key() == "pinch_2_in"));
+    }
+
+    #[test]
+    fn pure_swipe_is_not_pinch() {
+        let mut h = Harness::new();
+        let evs = h.swipe(2, 500.0, 0.0);
+        assert!(evs.iter().all(|e| e.kind != "pinch"), "{evs:?}");
+    }
+
+    #[test]
+    fn single_finger_ignored() {
+        let mut h = Harness::new();
+        let evs = h.swipe(1, 500.0, 0.0);
+        assert!(evs.is_empty());
+    }
+
+    #[test]
+    fn sequential_finger_landing_swipe() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread(1, 1900.0, 1200.0), 16.0);
+        evs.extend(h.step(&spread(2, 1900.0, 1200.0), 16.0));
+        let base3 = spread(3, 1900.0, 1200.0);
+        evs.extend(h.step(&base3, 16.0));
+        evs.extend(h.step(&shift(&base3, 450.0, 0.0), 16.0));
+        evs.extend(h.release());
+        assert!(evs.iter().any(|e| e.key() == "swipe_3_right"), "{evs:?}");
+        assert!(evs.iter().all(|e| e.kind != "tap"));
+    }
+
+    #[test]
+    fn repeat_on_long_swipe() {
+        let mut h = Harness::new();
+        let base = spread(4, 1900.0, 1200.0);
+        let mut evs = h.step(&base, 16.0);
+        for d in [180.0, 320.0, 460.0, 600.0, 740.0] {
+            evs.extend(h.step(&shift(&base, d, 0.0), 16.0));
+        }
+        let starts = evs
+            .iter()
+            .filter(|e| e.key() == "swipe_4_right" && (e.phase == "start" || e.phase == "repeat"))
+            .count();
+        assert!(starts >= 2, "{evs:?}");
+    }
+
+    #[test]
+    fn tap_slow_press_and_drift() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        for dx in [30.0, 55.0, 80.0] {
+            h.ts += 80.0;
+            evs.extend(h.step(&shift(&spread(3, 1900.0, 1200.0), dx, 0.0), 16.0));
+        }
+        evs.extend(h.release());
+        evs.extend(h.release());
+        let taps: Vec<_> = evs.iter().filter(|e| e.phase == "tap").collect();
+        assert_eq!(taps.len(), 1, "{evs:?}");
+    }
+
+    #[test]
+    fn tap_single_frame_dropout() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        evs.extend(h.step(&[], 16.0));
+        evs.extend(h.step(&spread(3, 1900.0, 1200.0), 16.0));
+        evs.extend(h.release());
+        let taps: Vec<_> = evs.iter().filter(|e| e.phase == "tap").collect();
+        assert_eq!(taps.len(), 1, "{evs:?}");
+    }
+
+    #[test]
+    fn tap_poll_finalizes_on_device_silence() {
+        let mut h = Harness::new();
+        h.step(&spread(3, 1900.0, 1200.0), 16.0);
+        h.step(&[], 16.0);
+        let out = h.rec.poll(h.ts + 30.0);
+        let taps: Vec<_> = out.iter().filter(|e| e.phase == "tap").collect();
+        assert_eq!(taps.len(), 1, "{out:?}");
+        assert!(h.rec.poll(h.ts + 100.0).is_empty());
+    }
+
+    #[test]
+    fn corner_double_tap_triggers() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread(3, 250.0, 250.0), 16.0);
+        evs.extend(h.release());
+        h.ts += 60.0;
+        evs.extend(h.step(&spread(2, 250.0, 250.0), 16.0));
+        evs.extend(h.release());
+        let dbl: Vec<_> = evs.iter().filter(|e| e.kind == "corner_double").collect();
+        assert_eq!(dbl.len(), 1, "{evs:?}");
+        assert_eq!(dbl[0].key(), "cornerdbl_top_left");
+        assert!(evs.iter().all(|e| !(e.kind == "tap" && e.phase == "tap")));
+    }
+
+    #[test]
+    fn corner_slow_second_tap_no_double() {
+        let mut h = Harness::new();
+        let mut evs = h.step(&spread(3, 250.0, 250.0), 16.0);
+        evs.extend(h.release());
+        evs.extend(h.rec.poll(h.ts + 400.0));
+        evs.extend(h.step(&spread(3, 250.0, 250.0), 16.0));
+        evs.extend(h.release());
+        evs.extend(h.rec.poll(h.ts + 400.0));
+        assert!(evs.iter().all(|e| e.kind != "corner_double"), "{evs:?}");
+        assert_eq!(evs.iter().filter(|e| e.key() == "tap_3").count(), 2);
     }
 }
 

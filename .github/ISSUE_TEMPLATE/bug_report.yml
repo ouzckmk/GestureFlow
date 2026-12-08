@@ -42,7 +42,7 @@ body:
   - type: textarea
     attributes:
       label: Diagnostic output
-      description: Output of `gestureflow-daemon --diag`.
+      description: Output of `systemctl --user status gestureflow`.
       render: shell
   - type: textarea
     attributes:

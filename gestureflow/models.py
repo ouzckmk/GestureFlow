@@ -1,20 +1,4 @@
-"""Shared data types and constants for GestureFlow."""
-from dataclasses import dataclass, field
-
-# evdev constants (avoid importing evdev in the pure recognizer)
-EV_SYN = 0
-EV_KEY = 1
-EV_ABS = 3
-SYN_REPORT = 0
-ABS_MT_SLOT = 47
-ABS_MT_TOUCH_MAJOR = 48
-ABS_MT_POSITION_X = 53
-ABS_MT_POSITION_Y = 54
-ABS_MT_TOOL_TYPE = 55
-ABS_MT_TRACKING_ID = 57
-ABS_MT_PRESSURE = 58
-TOOL_TYPE_FINGER = 1
-TOOL_TYPE_PALM = 2
+"""Shared data types and constants for the GestureFlow GUI/config."""
 
 FINGER_COUNTS = (2, 3, 4, 5)
 
@@ -70,32 +54,6 @@ def parse_gesture_key(key):
         return None
     return (kind, fingers, direction)
 
-@dataclass
-class GestureEvent:
-    kind: str            # 'swipe' | 'pinch' | 'tap'
-    fingers: int
-    direction: str       # left/right/up/down/in/out or '' for tap
-    phase: str           # 'start' | 'repeat' | 'end' | 'tap'
-    distance: float = 0.0  # axis distance (swipe, device units) or ratio (pinch)
-    timestamp_ms: float = 0.0
-
-    @property
-    def key(self):
-        if self.kind == "tap":
-            return f"tap_{self.fingers}"
-        if self.kind == "corner":
-            return f"corner_{self.fingers}_{self.direction}"
-        if self.kind == "corner_double":
-            return f"cornerdbl_{self.direction}"
-        return f"{self.kind}_{self.fingers}_{self.direction}"
-
-def is_touchpad_candidate(name, direct, pointer_like, has_mt_slot, has_mt_posx):
-    """Reject touchscreens (INPUT_PROP_DIRECT) and non-touchpad devices."""
-    if direct or name == "GestureFlow Virtual Touchpad":
-        return False
-    return bool(has_mt_slot and has_mt_posx and pointer_like)
-
-
 # Action types usable in bindings
 ACTION_TYPES = (
     "none",
@@ -107,4 +65,25 @@ ACTION_TYPES = (
     "window_close", "window_maximize", "window_minimize",
     "launch", "command", "shortcut",
     "media_play_pause", "media_next", "media_prev",
+)
+
+# Shortcut key names accepted by the Rust daemon's shortcut parser. The GUI
+# validates names only; the Rust daemon owns the evdev key-code mapping.
+SHORTCUT_KEY_NAMES = frozenset(
+    {
+        "super", "win", "meta", "ctrl", "control", "alt", "shift",
+        "tab", "space", "esc", "escape", "enter", "return",
+        "backspace", "delete", "del", "home", "end",
+        "pageup", "pgup", "pagedown", "pgdn",
+        "left", "right", "up", "down",
+        "xf86audiomute", "xf86audioraisevolume", "xf86audiolowervolume",
+        "xf86audioprev", "xf86audionext", "xf86audioplay", "xf86audiopause",
+        "xf86audiostop",
+        "plus", "minus", "comma", "period", "slash", "backslash",
+        "semicolon", "apostrophe", "bracketleft", "bracketright",
+        "=", "-",
+    }
+    | {chr(ord("a") + i) for i in range(26)}
+    | {str(i) for i in range(10)}
+    | {f"f{i}" for i in range(1, 13)}
 )

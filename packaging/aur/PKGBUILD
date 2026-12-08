@@ -1,0 +1,48 @@
+# Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
+pkgname=gestureflow
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Simple touchpad gestures for Linux — volume, brightness, windows and more"
+arch=('x86_64')
+url="https://github.com/ouzckmk/GestureFlow"
+license=('MIT')
+depends=('python' 'python-gobject' 'gtk3' 'libpulse')
+optdepends=('brightnessctl: fallback brightness control outside COSMIC')
+makedepends=('rust' 'cargo')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('bb7ffd708d54f3b54b59ae3d2d0b1aa03b7a766b931e3611a5f6338141a3f3ed')
+install=gestureflow.install
+
+build() {
+  cd "$srcdir/GestureFlow-$pkgver/rust-daemon"
+  cargo build --release --locked
+}
+
+package() {
+  cd "$srcdir/GestureFlow-$pkgver"
+  install -Dm755 rust-daemon/target/release/gestureflow-daemon "$pkgdir/usr/lib/gestureflow/gestureflow-daemon-bin"
+
+  # System wrappers: the Rust daemon binary and the Python GUI.
+  install -dm755 "$pkgdir/usr/bin"
+  cat > "$pkgdir/usr/bin/gestureflow-daemon" <<'EOF'
+#!/bin/sh
+exec /usr/lib/gestureflow/gestureflow-daemon-bin "$@"
+EOF
+  cat > "$pkgdir/usr/bin/gestureflow-gui" <<'EOF'
+#!/bin/sh
+PYTHONPATH="/usr/lib/gestureflow${PYTHONPATH:+:$PYTHONPATH}" exec python3 -u -m gestureflow.gui "$@"
+EOF
+  chmod 755 "$pkgdir/usr/bin/gestureflow-daemon" "$pkgdir/usr/bin/gestureflow-gui"
+
+  cp -a gestureflow "$pkgdir/usr/lib/gestureflow/gestureflow"
+  find "$pkgdir" -name __pycache__ -type d -prune -exec rm -rf {} +
+  sed "s#__GUI_BIN__#/usr/bin/gestureflow-gui#g" data/gestureflow.desktop \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/gestureflow.desktop"
+  install -Dm644 data/gestureflow.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/gestureflow.svg"
+  sed "s#ExecStart=.*#ExecStart=/usr/bin/gestureflow-daemon#" systemd/gestureflow.service \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/gestureflow.service"
+  install -Dm644 data/99-gestureflow.rules "$pkgdir/usr/lib/udev/rules.d/99-gestureflow.rules"
+  install -Dm644 config/default.json "$pkgdir/usr/share/gestureflow/config/default.json"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/gestureflow/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/doc/gestureflow/LICENSE"
+}

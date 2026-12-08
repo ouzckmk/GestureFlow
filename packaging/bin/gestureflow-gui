@@ -1,0 +1,2 @@
+#!/bin/sh
+PYTHONPATH="/usr/lib/gestureflow${PYTHONPATH:+:$PYTHONPATH}" exec python3 -u -m gestureflow.gui "$@"

@@ -67,10 +67,17 @@ def main():
 
     synth = Synth(make_device())  # must exist BEFORE daemon scans devices
     time.sleep(0.3)
+    repo = os.path.join(os.path.dirname(__file__), "..")
+    daemon_bin = os.environ.get(
+        "GESTUREFLOW_DAEMON_BIN",
+        os.path.join(repo, "rust-daemon/target/release/gestureflow-daemon"))
+    if not os.path.exists(daemon_bin):
+        raise SystemExit(
+            f"Rust daemon binary not found at {daemon_bin}; "
+            "run `cargo build --release --manifest-path rust-daemon/Cargo.toml` first")
     daemon = subprocess.Popen(
-        [sys.executable, "-u", "-m", "gestureflow.daemon",
-         "--config", cfg_path, "--no-dbus"],
-        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        [daemon_bin, "--config", cfg_path, "--no-dbus"],
+        cwd=repo,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         time.sleep(1.5)

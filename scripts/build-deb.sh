@@ -31,19 +31,15 @@ mkdir -p "$LIB" \
          "$WORK/lib/udev/rules.d" \
          "$WORK/DEBIAN"
 
-# Rust binary + Python package (GUI + fallback daemon)
+# Rust binary + Python GUI package
 install -m 755 "$ROOT_DIR/rust-daemon/target/release/gestureflow-daemon" "$LIB/gestureflow-daemon-bin"
 cp -a "$ROOT_DIR/gestureflow" "$LIB/gestureflow"
 find "$LIB/gestureflow" -name __pycache__ -type d -prune -exec rm -rf {} +
 
-# Wrappers in /usr/bin (Rust binary preferred, Python fallback)
+# Wrappers in /usr/bin
 cat > "$WORK/usr/bin/gestureflow-daemon" <<'WRAP'
 #!/bin/sh
-BIN="/usr/lib/gestureflow/gestureflow-daemon-bin"
-if [ -x "$BIN" ] && timeout 3 "$BIN" --version >/dev/null 2>&1; then
-  exec "$BIN" "$@"
-fi
-PYTHONPATH="/usr/lib/gestureflow${PYTHONPATH:+:$PYTHONPATH}" exec python3 -u -m gestureflow.daemon "$@"
+exec /usr/lib/gestureflow/gestureflow-daemon-bin "$@"
 WRAP
 cat > "$WORK/usr/bin/gestureflow-gui" <<'WRAP'
 #!/bin/sh
@@ -71,7 +67,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
-Depends: python3 (>= 3.10), python3-gi, python3-evdev, libgtk-3-0, pulseaudio-utils | pipewire-pulse
+Depends: python3 (>= 3.10), python3-gi, libgtk-3-0, pulseaudio-utils | pipewire-pulse
 Recommends: brightnessctl
 Homepage: https://github.com/ouzckmk/GestureFlow
 Description: Simple touchpad gestures for Linux
@@ -79,7 +75,7 @@ Description: Simple touchpad gestures for Linux
  2-5 finger swipes, pinches, taps and corner double-taps mapped to
  volume, brightness, window/workspace switching, commands, shortcuts
  and app launches. Developed on Pop!_OS/COSMIC; works on other Linux
- desktops via fallbacks (pactl, brightnessctl/logind/sysfs).
+ desktops via pactl, brightnessctl/logind and sysfs.
 EOF
 
 cat > "$WORK/DEBIAN/postinst" <<'POSTINST'
