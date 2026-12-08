@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a problem with gestures, detection, or installation
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: Summary
+      description: What happened, in one or two sentences?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Distro & Desktop Environment
+      description: e.g. Pop!_OS 26.04 / COSMIC, Ubuntu 24.04 / GNOME, Arch / KDE Plasma
+      placeholder: Pop!_OS 26.04 / COSMIC
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: GestureFlow version & installation method
+      description: e.g. v1.0.0 via .deb, or main branch via install.sh
+      placeholder: v1.0.0 (.deb)
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Exact gestures/settings that trigger the problem.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected vs. actual behavior
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Touchpad hardware info
+      description: Paste the touchpad section of `libinput list-devices`.
+      render: shell
+  - type: textarea
+    attributes:
+      label: Diagnostic output
+      description: Output of `gestureflow-daemon --diag`.
+      render: shell
+  - type: textarea
+    attributes:
+      label: Service logs
+      description: Output of `journalctl --user -u gestureflow -n 50 --no-pager`.
+      render: shell

@@ -1,0 +1,156 @@
+"""Shared constants and helpers for the GestureFlow GUI."""
+import subprocess
+
+from gi.repository import Gio, Gtk
+
+APP_NAME = "GestureFlow"
+DBUS_NAME = "io.github.GestureFlow.Daemon"
+DBUS_PATH = "/io/github/GestureFlow/Daemon"
+DBUS_IFACE = "io.github.GestureFlow.Daemon"
+
+ACTION_LABELS = {
+    "none": "— Yok —",
+    "volume_up": "Volume Up",
+    "volume_down": "Volume Down",
+    "mute": "Mute / Unmute",
+    "brightness_up": "Brightness Up",
+    "brightness_down": "Brightness Down",
+    "app_next": "Next App (Alt+Tab)",
+    "app_prev": "Previous App (Alt+Shift+Tab)",
+    "workspace_next": "Next Workspace",
+    "workspace_prev": "Previous Workspace",
+    "workspace_goto": "Go to Workspace (No)",
+    "workspace_overview": "Workspace Overview",
+    "app_launcher": "App Launcher (Super)",
+    "window_close": "Close Window",
+    "window_maximize": "Maximize Window",
+    "window_minimize": "Minimize Window",
+    "launch": "Launch App…",
+    "command": "Run Command…",
+    "shortcut": "Assign Shortcut…",
+    "media_play_pause": "Play / Pause",
+    "media_next": "Next Media",
+    "media_prev": "Previous Media",
+}
+
+COLUMNS = [
+    ("Left", "left"), ("Right", "right"), ("Up", "up"), ("Down", "down"),
+    ("Pinch In", "pinch_in"), ("Pinch Out", "pinch_out"), ("Tap", "tap"),
+]
+
+# Material 3 default light tokens
+PRESETS = {
+    "hizli": {
+        "label": "Very Fast",
+        "desc": "Lowest thresholds; instant response to finger movement.",
+        "summary": "threshold 60 • step 8 • 4 ms",
+        "values": {"swipe_start_px": 60, "swipe_step_px": 8, "swipe_min_repeat_ms": 4,
+                   "tap_max_ms": 260, "tap_max_move_px": 130, "corner_double_ms": 300,
+                   "pinch_start_ratio": 0.04, "pinch_step_ratio": 0.015},
+    },
+    "normal": {
+        "label": "Normal",
+        "desc": "Balanced detection; fast and reliable triggering.",
+        "summary": "threshold 95 • step 12 • 8 ms",
+        "values": {"swipe_start_px": 95, "swipe_step_px": 12, "swipe_min_repeat_ms": 8,
+                   "tap_max_ms": 320, "tap_max_move_px": 160, "corner_double_ms": 350,
+                   "pinch_start_ratio": 0.06, "pinch_step_ratio": 0.02},
+    },
+    "yavas": {
+        "label": "Slow",
+        "desc": "Higher thresholds; minimizes accidental triggers.",
+        "summary": "threshold 180 • step 28 • 28 ms",
+        "values": {"swipe_start_px": 180, "swipe_step_px": 28, "swipe_min_repeat_ms": 28,
+                   "tap_max_ms": 380, "tap_max_move_px": 190, "corner_double_ms": 450,
+                   "pinch_start_ratio": 0.10, "pinch_step_ratio": 0.04},
+    },
+}
+
+
+def gesture_key(fingers, col_id):
+    if col_id == "tap":
+        return f"tap_{fingers}"
+    if col_id == "pinch_in":
+        return f"pinch_{fingers}_in"
+    if col_id == "pinch_out":
+        return f"pinch_{fingers}_out"
+    return f"swipe_{fingers}_{col_id}"
+
+def binding_summary(binding):
+    if not binding or binding.get("action") in (None, "none"):
+        return "Yok"
+    label = ACTION_LABELS.get(binding["action"], binding["action"])
+    extra = ""
+    if binding["action"] == "launch":
+        extra = binding.get("app_name") or binding.get("app_id", "")
+    elif binding["action"] == "command":
+        extra = binding.get("command", "")
+    elif binding["action"] == "shortcut":
+        extra = binding.get("shortcut", "")
+    elif binding["action"] == "workspace_goto":
+        extra = str(binding.get("workspace", 1))
+    rep = " ⟳" if binding.get("repeat") else ""
+    return (label + (f"\n{extra}" if extra else "") + rep)
+
+def list_apps():
+    apps = []
+    for info in Gio.AppInfo.get_all():
+        if not isinstance(info, Gio.DesktopAppInfo):
+            continue
+        app_id = info.get_id()
+        if not app_id:
+            continue
+        try:
+            if info.get_is_hidden() or info.get_is_nodisplay():
+                continue
+        except Exception:
+            pass
+        try:
+            icon = info.get_icon()
+        except Exception:
+            icon = None
+        apps.append((info.get_display_name() or app_id, app_id, icon))
+    apps.sort(key=lambda x: x[0].lower())
+    return apps
+
+def _page_title(title, subtitle):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    t = Gtk.Label(label=f"<big><b>{title}</b></big>", use_markup=True, xalign=0)
+    s = Gtk.Label(label=subtitle, xalign=0, wrap=True)
+    box.pack_start(t, False, False, 0)
+    box.pack_start(s, False, False, 0)
+    return box
+
+def _card(child):
+    frame = Gtk.Frame()
+    frame.set_shadow_type(Gtk.ShadowType.NONE)
+    child.set_margin_start(12); child.set_margin_end(12)
+    child.set_margin_top(10); child.set_margin_bottom(10)
+    frame.add(child)
+    return frame
+
+def _service_reason():
+    """Human-readable reason why the daemon is unreachable, with a fix hint."""
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-active", "gestureflow.service"],
+                           capture_output=True, text=True, timeout=3)
+        state = (r.stdout or "").strip()
+        if state == "active":
+            return ("service looks active but D-Bus is not responding "
+                    "(mixed version may be running); "
+                    "try 'systemctl --user restart gestureflow'")
+        if state == "failed":
+            res = subprocess.run(["systemctl", "--user", "show", "-p", "Result",
+                                  "--value", "gestureflow.service"],
+                                 capture_output=True, text=True, timeout=3).stdout.strip()
+            return (f"service crashed (Result={res or '?'}); recent log lines: "
+                    "journalctl --user -u gestureflow -n 20")
+        if state == "inactive":
+            return ("service is stopped; start it with: "
+                    "'systemctl --user start gestureflow'")
+        if "could not be found" in (r.stderr or "") or state == "not-found":
+            return "service unit is not installed; run ./install.sh"
+        return f"systemctl durumu: {state or 'bilinmiyor'}"
+    except Exception as exc:
+        return f"could not query status ({exc})"
+

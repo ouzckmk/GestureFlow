@@ -3,6 +3,10 @@
 Never grabs the device (EVIOCGRAB off) so the pointer keeps working.
 Blocked in the GLib poll loop when idle -> near-zero CPU.
 """
+# NOTE: Python fallback daemon. The primary daemon is the Rust binary in
+# rust-daemon/ (see systemd/gestureflow.service); this module is kept for
+# systems without Cargo, for the .deb wrapper fallback, and for
+# tests/test_e2e.py. Do not delete without updating those consumers.
 import argparse
 import ctypes
 import json

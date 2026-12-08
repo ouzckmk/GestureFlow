@@ -1,0 +1,279 @@
+//! Continuous volume/brightness scrubbing: latest-wins workers,
+//! rubber-band bounds, signed travel and flick inertia.
+
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::Notify;
+
+use super::cosmic::{COSMIC_IFACE, COSMIC_NAME, COSMIC_PATH};
+use super::Executor;
+use crate::recognizer::GestureEvent;
+
+pub(super) struct LatestQueue<T> {
+    inner: Mutex<Option<T>>,
+    notify: Notify,
+}
+
+impl<T> LatestQueue<T> {
+    pub(super) fn new() -> Self {
+        LatestQueue { inner: Mutex::new(None), notify: Notify::new() }
+    }
+    fn submit(&self, v: T) {
+        *self.inner.lock().unwrap() = Some(v);
+        self.notify.notify_one();
+    }
+    async fn take(&self) -> T {
+        loop {
+            if let Some(v) = self.inner.lock().unwrap().take() {
+                return v;
+            }
+            self.notify.notified().await;
+        }
+    }
+}
+
+pub(super) struct ContState {
+    family: String,
+    sign: i32,
+    baseline: f64,
+    seg_first: f64,
+    last_units: f64,
+    scale: f64,
+    max_u: f64,
+    hist: Vec<(f64, f64)>,
+    vel_units: f64,
+}
+
+pub(super) fn rubber_clamp(value: f64, max_u: f64) -> f64 {
+    let limit = max_u * 0.06;
+    let stiffness = 0.6;
+    let band = |x: f64| (1.0 - (1.0 / (x * stiffness / limit + 1.0))) * limit;
+    if value < 0.0 {
+        -band(-value)
+    } else if value > max_u {
+        max_u + band(value - max_u)
+    } else {
+        value
+    }
+}
+
+
+impl Executor {
+    pub(super) fn set_units(&self, family: &str, units: f64) -> bool {
+        if family == "volume" {
+            self.vol_q.submit(units.round() as i64);
+        } else {
+            self.bri_q.submit(units);
+        }
+        true
+    }
+    pub(super) fn cancel_inertia(&self) {
+        if let Some(h) = self.inertia.lock().unwrap().take() {
+            h.abort();
+        }
+    }
+    pub(super) fn maybe_start_inertia(self: &Arc<Self>, family: &str) {
+        let (vel, cur, max_u) = {
+            let guard = self.cont.lock().unwrap();
+            let Some(st) = guard.as_ref() else { return };
+            if st.family != family {
+                return;
+            }
+            (st.vel_units, st.last_units, st.max_u)
+        };
+        if vel.abs() < max_u * 1.2 {
+            return;
+        }
+        self.cancel_inertia();
+        let ex = self.clone();
+        let fam = family.to_string();
+        let handle = tokio::spawn(async move {
+            let mut cur = cur;
+            let mut vel = vel;
+            let mut last = Instant::now();
+            let start = Instant::now();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(12)).await;
+                let now = Instant::now();
+                let dt = (now - last).as_secs_f64().min(0.05);
+                last = now;
+                cur += vel * dt;
+                vel *= (-dt / 0.12_f64).exp();
+                let clamped = cur.clamp(0.0, max_u);
+                ex.set_units(&fam, clamped);
+                if clamped <= 0.0 || clamped >= max_u || start.elapsed().as_secs_f64() > 0.6
+                    || vel.abs() < max_u * 0.03
+                {
+                    break;
+                }
+            }
+        });
+        *self.inertia.lock().unwrap() = Some(handle.abort_handle());
+    }
+    pub(super) async fn continuous(
+        self: &Arc<Self>,
+        family: &str,
+        sign: i32,
+        event: &GestureEvent,
+        gain: f64,
+    ) -> bool {
+        let (max_u, mut scale) = if family == "volume" {
+            (
+                65536.0,
+                if event.kind == "pinch" { 65536.0 / 0.45 } else { 65536.0 / 1800.0 },
+            )
+        } else if event.kind == "pinch" {
+            (100.0, 100.0 / 0.45)
+        } else {
+            (100.0, 100.0 / 1800.0)
+        };
+        scale *= gain.clamp(0.1, 5.0);
+        let dist = event.distance;
+        let ts = if event.timestamp_ms != 0.0 {
+            event.timestamp_ms
+        } else {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64() * 1000.0)
+                .unwrap_or(0.0)
+        };
+
+        enum Act {
+            Fresh,
+            Segment(f64),
+            Continue,
+        }
+        let act = {
+            let g = self.cont.lock().unwrap();
+            match g.as_ref() {
+                Some(st) if st.family == family && st.sign != sign => Act::Segment(st.last_units),
+                Some(st) if st.family == family => Act::Continue,
+                _ => Act::Fresh,
+            }
+        };
+        match act {
+            Act::Fresh => {
+                let baseline = if family == "volume" {
+                    self.read_volume_raw().await
+                } else {
+                    self.read_brightness_pct().await
+                };
+                let Some(baseline) = baseline else {
+                    let method = match (family, sign) {
+                        ("volume", 1) => "VolumeUp",
+                        ("volume", _) => "VolumeDown",
+                        ("brightness", 1) => "IncreaseDisplayBrightness",
+                        _ => "DecreaseDisplayBrightness",
+                    };
+                    return self.call_daemon(method).await;
+                };
+                self.cancel_inertia();
+                *self.cont.lock().unwrap() = Some(ContState {
+                    family: family.into(),
+                    sign,
+                    baseline,
+                    seg_first: dist,
+                    last_units: baseline,
+                    scale,
+                    max_u,
+                    hist: Vec::new(),
+                    vel_units: 0.0,
+                });
+            }
+            Act::Segment(cur) => {
+                let mut g = self.cont.lock().unwrap();
+                if let Some(st) = g.as_mut() {
+                    st.sign = sign;
+                    st.baseline = cur;
+                    st.seg_first = dist;
+                    st.scale = scale;
+                }
+            }
+            Act::Continue => {}
+        }
+
+        let (target, changed) = {
+            let mut g = self.cont.lock().unwrap();
+            let st = g.as_mut().unwrap();
+            st.scale = scale;
+            st.hist.push((ts, dist));
+            while let Some((t0, _)) = st.hist.first() {
+                if ts - *t0 > 150.0 {
+                    st.hist.remove(0);
+                } else {
+                    break;
+                }
+            }
+            let move_sign = if dist >= st.seg_first { 1.0 } else { -1.0 };
+            if st.hist.len() >= 2 {
+                let (t0, d0) = st.hist[0];
+                let (t1, d1) = *st.hist.last().unwrap();
+                if t1 > t0 {
+                    let vel_dist = (d1 - d0) / ((t1 - t0) / 1000.0);
+                    st.vel_units = sign as f64 * move_sign * vel_dist * scale;
+                }
+            }
+            let raw_target = st.baseline + sign as f64 * move_sign * (dist - st.seg_first) * scale;
+            let target = rubber_clamp(raw_target, st.max_u).clamp(0.0, st.max_u);
+            let changed = target.round() != st.last_units.round();
+            if changed {
+                st.last_units = target;
+            }
+            (target, changed)
+        };
+        if changed {
+            self.set_units(family, target);
+        }
+        true
+    }
+    pub fn reset_cont(&self) {
+        self.cancel_inertia();
+        *self.cont.lock().unwrap() = None;
+    }
+}
+
+pub(super) fn spawn_volume_worker(q: Arc<LatestQueue<i64>>) {
+    tokio::spawn(async move {
+        loop {
+                            let raw = q.take().await;
+                            let _ = tokio::process::Command::new("pactl")
+                                .args(["set-sink-volume", "@DEFAULT_SINK@", &raw.to_string()])
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status()
+                                .await;
+                        }
+    });
+}
+
+pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zbus::Connection>) {
+    tokio::spawn(async move {
+        let mut proxy = None;
+                        let mut bri_max: i32 = 65535;
+                        loop {
+                            let pct = q.take().await;
+                            let Some(c) = conn2.clone() else { continue };
+                            if proxy.is_none() {
+                                proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+                                    .await
+                                    .ok();
+                                if let Some(p) = &proxy {
+                                    if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
+                                        if v > 0 {
+                                            bri_max = v;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(p) = &proxy {
+                                let raw = (pct / 100.0 * bri_max as f64).round().clamp(0.0, bri_max as f64) as i32;
+                                if p.set_property("DisplayBrightness", raw).await.is_err() {
+                                    proxy = None;
+                                }
+                            }
+                            if proxy.is_none() {
+                                let _ = Executor::sysfs_write_pct(pct);
+                            }
+                        }
+    });
+}

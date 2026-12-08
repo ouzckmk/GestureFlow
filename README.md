@@ -6,6 +6,12 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 > touchpad. Reports from other distros/desktops/touchpads are welcome
 > (please include `libinput list-devices`).
 
+<!--
+Screenshots / demo GIF — drop media into docs/ and uncomment:
+![GestureFlow settings](docs/screenshot-settings.png)
+![GestureFlow in action](docs/demo.gif)
+-->
+
 ## Features
 
 - Swipes, pinches, taps and corner double-taps with 2–5 fingers —
@@ -59,6 +65,26 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
 Then open **GestureFlow** from your app menu (or run `gestureflow-gui`).
+
+## Security & Permissions
+
+GestureFlow runs **100% locally — no network requests, no telemetry,
+and it never logs keystrokes** (the daemon only talks to the local
+session D-Bus, PipeWire/PulseAudio and sysfs). It needs the `input`
+group (to read raw evdev multitouch events) and write access to
+`/dev/uinput` (to create the virtual touchpad/keyboard it forwards
+events through). If you prefer not to grab the device, set
+`"grab": false` in the config for passive mode — the desktop's native
+gestures then apply too.
+
+## Compatibility & Status
+
+`v1.0.0` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
+only. Other distros, desktop environments (GNOME/KDE presets are
+provided but less tested) and touchpad models (Synaptics, Alps, Apple
+Magic Trackpad, ...) are expected to mostly work, but may have rough
+edges — please file a [bug report](.github/ISSUE_TEMPLATE/bug_report.yml)
+with your `libinput list-devices` output if something behaves differently.
 
 ## Troubleshooting
 
