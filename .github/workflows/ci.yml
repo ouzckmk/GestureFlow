@@ -10,10 +10,16 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-daemon
+      - name: Format check
+        working-directory: rust-daemon
+        run: cargo fmt --check
       - name: Check
         working-directory: rust-daemon
         run: cargo check --release
@@ -30,9 +36,11 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
+      - name: Compile all sources
+        run: python3 -m compileall -q gestureflow tests
       - name: Recognizer unit tests
         run: python3 -m unittest tests.test_recognizer -v

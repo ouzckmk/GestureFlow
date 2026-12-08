@@ -7,10 +7,10 @@ pub mod keyboard;
 
 pub use keyboard::parse_shortcut;
 
-use keyboard::AltState;
 use continuous::{ContState, LatestQueue};
 use evdev::uinput::VirtualDevice;
 use evdev::Key;
+use keyboard::AltState;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -99,7 +99,9 @@ impl Executor {
             (_, "window_maximize") => vec![Key::KEY_LEFTMETA, Key::KEY_M],
             ("cosmic", "window_minimize") => vec![Key::KEY_LEFTMETA, Key::KEY_LEFTCTRL, Key::KEY_M],
             (_, "window_minimize") => vec![Key::KEY_LEFTMETA, Key::KEY_H],
-            ("gnome", "workspace_next") => vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTALT, Key::KEY_RIGHT],
+            ("gnome", "workspace_next") => {
+                vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTALT, Key::KEY_RIGHT]
+            }
             (_, "workspace_next") => vec![Key::KEY_LEFTMETA, Key::KEY_LEFTCTRL, Key::KEY_RIGHT],
             ("gnome", "workspace_prev") => vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTALT, Key::KEY_LEFT],
             (_, "workspace_prev") => vec![Key::KEY_LEFTMETA, Key::KEY_LEFTCTRL, Key::KEY_LEFT],
@@ -134,10 +136,18 @@ impl Executor {
             return Ok(true);
         }
         match action {
-            "volume_up" => Ok(self.continuous("volume", 1, event, binding.gain.unwrap_or(1.0)).await),
-            "volume_down" => Ok(self.continuous("volume", -1, event, binding.gain.unwrap_or(1.0)).await),
-            "brightness_up" => Ok(self.continuous("brightness", 1, event, binding.gain.unwrap_or(1.0)).await),
-            "brightness_down" => Ok(self.continuous("brightness", -1, event, binding.gain.unwrap_or(1.0)).await),
+            "volume_up" => Ok(self
+                .continuous("volume", 1, event, binding.gain.unwrap_or(1.0))
+                .await),
+            "volume_down" => Ok(self
+                .continuous("volume", -1, event, binding.gain.unwrap_or(1.0))
+                .await),
+            "brightness_up" => Ok(self
+                .continuous("brightness", 1, event, binding.gain.unwrap_or(1.0))
+                .await),
+            "brightness_down" => Ok(self
+                .continuous("brightness", -1, event, binding.gain.unwrap_or(1.0))
+                .await),
             "mute" => {
                 *self.cont.lock().unwrap() = None;
                 Ok(self.call_daemon("VolumeMuteToggle").await)

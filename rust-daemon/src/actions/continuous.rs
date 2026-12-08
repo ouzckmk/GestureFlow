@@ -16,7 +16,10 @@ pub(super) struct LatestQueue<T> {
 
 impl<T> LatestQueue<T> {
     pub(super) fn new() -> Self {
-        LatestQueue { inner: Mutex::new(None), notify: Notify::new() }
+        LatestQueue {
+            inner: Mutex::new(None),
+            notify: Notify::new(),
+        }
     }
     fn submit(&self, v: T) {
         *self.inner.lock().unwrap() = Some(v);
@@ -56,7 +59,6 @@ pub(super) fn rubber_clamp(value: f64, max_u: f64) -> f64 {
         value
     }
 }
-
 
 impl Executor {
     pub(super) fn set_units(&self, family: &str, units: f64) -> bool {
@@ -101,7 +103,9 @@ impl Executor {
                 vel *= (-dt / 0.12_f64).exp();
                 let clamped = cur.clamp(0.0, max_u);
                 ex.set_units(&fam, clamped);
-                if clamped <= 0.0 || clamped >= max_u || start.elapsed().as_secs_f64() > 0.6
+                if clamped <= 0.0
+                    || clamped >= max_u
+                    || start.elapsed().as_secs_f64() > 0.6
                     || vel.abs() < max_u * 0.03
                 {
                     break;
@@ -120,7 +124,11 @@ impl Executor {
         let (max_u, mut scale) = if family == "volume" {
             (
                 65536.0,
-                if event.kind == "pinch" { 65536.0 / 0.45 } else { 65536.0 / 1800.0 },
+                if event.kind == "pinch" {
+                    65536.0 / 0.45
+                } else {
+                    65536.0 / 1800.0
+                },
             )
         } else if event.kind == "pinch" {
             (100.0, 100.0 / 0.45)
@@ -235,45 +243,47 @@ impl Executor {
 pub(super) fn spawn_volume_worker(q: Arc<LatestQueue<i64>>) {
     tokio::spawn(async move {
         loop {
-                            let raw = q.take().await;
-                            let _ = tokio::process::Command::new("pactl")
-                                .args(["set-sink-volume", "@DEFAULT_SINK@", &raw.to_string()])
-                                .stdout(std::process::Stdio::null())
-                                .stderr(std::process::Stdio::null())
-                                .status()
-                                .await;
-                        }
+            let raw = q.take().await;
+            let _ = tokio::process::Command::new("pactl")
+                .args(["set-sink-volume", "@DEFAULT_SINK@", &raw.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .await;
+        }
     });
 }
 
 pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zbus::Connection>) {
     tokio::spawn(async move {
         let mut proxy = None;
-                        let mut bri_max: i32 = 65535;
-                        loop {
-                            let pct = q.take().await;
-                            let Some(c) = conn2.clone() else { continue };
-                            if proxy.is_none() {
-                                proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
-                                    .await
-                                    .ok();
-                                if let Some(p) = &proxy {
-                                    if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
-                                        if v > 0 {
-                                            bri_max = v;
-                                        }
-                                    }
-                                }
-                            }
-                            if let Some(p) = &proxy {
-                                let raw = (pct / 100.0 * bri_max as f64).round().clamp(0.0, bri_max as f64) as i32;
-                                if p.set_property("DisplayBrightness", raw).await.is_err() {
-                                    proxy = None;
-                                }
-                            }
-                            if proxy.is_none() {
-                                let _ = Executor::sysfs_write_pct(pct);
-                            }
+        let mut bri_max: i32 = 65535;
+        loop {
+            let pct = q.take().await;
+            let Some(c) = conn2.clone() else { continue };
+            if proxy.is_none() {
+                proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+                    .await
+                    .ok();
+                if let Some(p) = &proxy {
+                    if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
+                        if v > 0 {
+                            bri_max = v;
                         }
+                    }
+                }
+            }
+            if let Some(p) = &proxy {
+                let raw = (pct / 100.0 * bri_max as f64)
+                    .round()
+                    .clamp(0.0, bri_max as f64) as i32;
+                if p.set_property("DisplayBrightness", raw).await.is_err() {
+                    proxy = None;
+                }
+            }
+            if proxy.is_none() {
+                let _ = Executor::sysfs_write_pct(pct);
+            }
+        }
     });
 }

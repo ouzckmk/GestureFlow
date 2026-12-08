@@ -71,26 +71,63 @@ fn keymap() -> &'static HashMap<String, Key> {
         for i in 0..26u8 {
             let ch = (b'a' + i) as char;
             let key = match i {
-                0 => Key::KEY_A, 1 => Key::KEY_B, 2 => Key::KEY_C, 3 => Key::KEY_D,
-                4 => Key::KEY_E, 5 => Key::KEY_F, 6 => Key::KEY_G, 7 => Key::KEY_H,
-                8 => Key::KEY_I, 9 => Key::KEY_J, 10 => Key::KEY_K, 11 => Key::KEY_L,
-                12 => Key::KEY_M, 13 => Key::KEY_N, 14 => Key::KEY_O, 15 => Key::KEY_P,
-                16 => Key::KEY_Q, 17 => Key::KEY_R, 18 => Key::KEY_S, 19 => Key::KEY_T,
-                20 => Key::KEY_U, 21 => Key::KEY_V, 22 => Key::KEY_W, 23 => Key::KEY_X,
-                24 => Key::KEY_Y, _ => Key::KEY_Z,
+                0 => Key::KEY_A,
+                1 => Key::KEY_B,
+                2 => Key::KEY_C,
+                3 => Key::KEY_D,
+                4 => Key::KEY_E,
+                5 => Key::KEY_F,
+                6 => Key::KEY_G,
+                7 => Key::KEY_H,
+                8 => Key::KEY_I,
+                9 => Key::KEY_J,
+                10 => Key::KEY_K,
+                11 => Key::KEY_L,
+                12 => Key::KEY_M,
+                13 => Key::KEY_N,
+                14 => Key::KEY_O,
+                15 => Key::KEY_P,
+                16 => Key::KEY_Q,
+                17 => Key::KEY_R,
+                18 => Key::KEY_S,
+                19 => Key::KEY_T,
+                20 => Key::KEY_U,
+                21 => Key::KEY_V,
+                22 => Key::KEY_W,
+                23 => Key::KEY_X,
+                24 => Key::KEY_Y,
+                _ => Key::KEY_Z,
             };
             m.insert(ch.to_string(), key);
         }
         let digits = [
-            Key::KEY_0, Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4,
-            Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9,
+            Key::KEY_0,
+            Key::KEY_1,
+            Key::KEY_2,
+            Key::KEY_3,
+            Key::KEY_4,
+            Key::KEY_5,
+            Key::KEY_6,
+            Key::KEY_7,
+            Key::KEY_8,
+            Key::KEY_9,
         ];
         for (i, k) in digits.iter().enumerate() {
             m.insert(i.to_string(), *k);
         }
         let fkeys = [
-            Key::KEY_F1, Key::KEY_F2, Key::KEY_F3, Key::KEY_F4, Key::KEY_F5, Key::KEY_F6,
-            Key::KEY_F7, Key::KEY_F8, Key::KEY_F9, Key::KEY_F10, Key::KEY_F11, Key::KEY_F12,
+            Key::KEY_F1,
+            Key::KEY_F2,
+            Key::KEY_F3,
+            Key::KEY_F4,
+            Key::KEY_F5,
+            Key::KEY_F6,
+            Key::KEY_F7,
+            Key::KEY_F8,
+            Key::KEY_F9,
+            Key::KEY_F10,
+            Key::KEY_F11,
+            Key::KEY_F12,
         ];
         for (i, k) in fkeys.iter().enumerate() {
             m.insert(format!("f{}", i + 1), *k);
@@ -118,7 +155,6 @@ pub fn parse_shortcut(text: &str) -> Option<Vec<Key>> {
         Some(out)
     }
 }
-
 
 impl Executor {
     pub(super) fn ensure_uinput(&self) {
@@ -192,7 +228,11 @@ impl Executor {
     pub(super) fn maybe_release_stale_alt(&self) {
         let stale = {
             let alt = self.alt.lock().unwrap();
-            alt.held && alt.since.map(|t| t.elapsed().as_secs_f64() > 5.0).unwrap_or(false)
+            alt.held
+                && alt
+                    .since
+                    .map(|t| t.elapsed().as_secs_f64() > 5.0)
+                    .unwrap_or(false)
         };
         if stale {
             self.release_all();

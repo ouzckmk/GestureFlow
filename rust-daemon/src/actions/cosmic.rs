@@ -7,7 +7,6 @@ pub(super) const COSMIC_NAME: &str = "com.system76.CosmicSettingsDaemon";
 pub(super) const COSMIC_PATH: &str = "/com/system76/CosmicSettingsDaemon";
 pub(super) const COSMIC_IFACE: &str = "com.system76.CosmicSettingsDaemon";
 
-
 impl Executor {
     async fn cosmic_proxy(&self) -> Option<zbus::Proxy<'static>> {
         let c = self.conn.clone()?;
@@ -39,16 +38,14 @@ impl Executor {
                     .map(|s| s.success())
                     .unwrap_or(false)
             }
-            "VolumeMuteToggle" => {
-                tokio::process::Command::new("pactl")
-                    .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .await
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            }
+            "VolumeMuteToggle" => tokio::process::Command::new("pactl")
+                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .await
+                .map(|s| s.success())
+                .unwrap_or(false),
             _ => false,
         }
     }
@@ -61,7 +58,11 @@ impl Executor {
         let text = String::from_utf8_lossy(&out.stdout);
         let idx = text.find("front-left:")?;
         let rest = &text[idx + "front-left:".len()..];
-        let num: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+        let num: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         num.parse::<f64>().ok()
     }
     pub(super) fn sysfs_backlight_files() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -88,8 +89,12 @@ impl Executor {
         let Some((b, m)) = Self::sysfs_backlight_files() else {
             return false;
         };
-        let Ok(max) = std::fs::read_to_string(&m) else { return false };
-        let Ok(max) = max.trim().parse::<f64>() else { return false };
+        let Ok(max) = std::fs::read_to_string(&m) else {
+            return false;
+        };
+        let Ok(max) = max.trim().parse::<f64>() else {
+            return false;
+        };
         if max <= 0.0 {
             return false;
         }

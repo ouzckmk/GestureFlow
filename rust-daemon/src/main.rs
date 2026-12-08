@@ -159,18 +159,34 @@ fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
         }
         out.push(evdev::InputEvent::new(evdev::EventType(e.t), e.c, e.v));
     }
-    out.push(evdev::InputEvent::new_now(evdev::EventType::SYNCHRONIZATION, 0, 0));
+    out.push(evdev::InputEvent::new_now(
+        evdev::EventType::SYNCHRONIZATION,
+        0,
+        0,
+    ));
     let _ = virt.emit(&out);
 }
 
 fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice) {
     let mut out: Vec<evdev::InputEvent> = Vec::new();
     for slot in 0..10u16 {
-        out.push(evdev::InputEvent::new(evdev::EventType(3), ABS_MT_SLOT, slot as i32));
-        out.push(evdev::InputEvent::new(evdev::EventType(3), ABS_MT_TRACKING_ID, -1));
+        out.push(evdev::InputEvent::new(
+            evdev::EventType(3),
+            ABS_MT_SLOT,
+            slot as i32,
+        ));
+        out.push(evdev::InputEvent::new(
+            evdev::EventType(3),
+            ABS_MT_TRACKING_ID,
+            -1,
+        ));
     }
     out.push(evdev::InputEvent::new(evdev::EventType(1), 330, 0)); // BTN_TOUCH up
-    out.push(evdev::InputEvent::new_now(evdev::EventType::SYNCHRONIZATION, 0, 0));
+    out.push(evdev::InputEvent::new_now(
+        evdev::EventType::SYNCHRONIZATION,
+        0,
+        0,
+    ));
     let _ = virt.emit(&out);
 }
 
@@ -206,9 +222,16 @@ impl<'a> LoopCtx<'a> {
             return;
         };
         let action = binding.action.as_str();
-        const CONTINUOUS: &[&str] = &["volume_up", "volume_down", "brightness_up", "brightness_down"];
-        if gev.phase == "repeat" && !binding.repeat
-            && action != "app_next" && action != "app_prev"
+        const CONTINUOUS: &[&str] = &[
+            "volume_up",
+            "volume_down",
+            "brightness_up",
+            "brightness_down",
+        ];
+        if gev.phase == "repeat"
+            && !binding.repeat
+            && action != "app_next"
+            && action != "app_prev"
             && !CONTINUOUS.contains(&action)
         {
             return;
@@ -262,7 +285,9 @@ impl<'a> LoopCtx<'a> {
             gevs.extend(recognizer.feed(e.t, e.c, e.v, e.ts));
         }
         self.maybe_log_diag(recognizer, st);
-        self.shared.frames.store(recognizer.frames, Ordering::Relaxed);
+        self.shared
+            .frames
+            .store(recognizer.frames, Ordering::Relaxed);
 
         if virt.is_none() {
             for g in &gevs {
@@ -284,7 +309,9 @@ impl<'a> LoopCtx<'a> {
                     None => false,
                 }
             };
-            let bound = gevs.iter().any(|g| is_bound(g) && (g.phase == "start" || g.phase == "tap"));
+            let bound = gevs
+                .iter()
+                .any(|g| is_bound(g) && (g.phase == "start" || g.phase == "tap"));
             let _ = bound;
             (bound, gevs.iter().any(|g| g.phase == "start"))
         };
@@ -304,7 +331,9 @@ impl<'a> LoopCtx<'a> {
                 if bound_any {
                     st.buffer.clear();
                     st.mode = FrameMode::Suppress;
-                } else if flush_needed || n == 0 || (n > 0 && n < 3)
+                } else if flush_needed
+                    || n == 0
+                    || (n > 0 && n < 3)
                     || ts_ms - st.buffer_since > 1500.0
                 {
                     let buf = std::mem::take(&mut st.buffer);
@@ -384,8 +413,7 @@ fn find_touchpad(cfg: &Config, forced: Option<&str>) -> Option<(PathBuf, evdev::
         if low.contains("touchpad") || low.contains("trackpad") {
             score += 10;
         }
-        if !cfg.device.match_name.is_empty()
-            && low.contains(&cfg.device.match_name.to_lowercase())
+        if !cfg.device.match_name.is_empty() && low.contains(&cfg.device.match_name.to_lowercase())
         {
             score += 20;
         }
@@ -408,7 +436,14 @@ pub struct DeviceDims {
 
 impl DeviceDims {
     pub fn fallback() -> Self {
-        DeviceDims { min_x: 0.0, max_x: 3831.0, res_x: 32.0, min_y: 0.0, max_y: 2424.0, res_y: 32.0 }
+        DeviceDims {
+            min_x: 0.0,
+            max_x: 3831.0,
+            res_x: 32.0,
+            min_y: 0.0,
+            max_y: 2424.0,
+            res_y: 32.0,
+        }
     }
     pub fn apply_to(&self, cfg: &mut crate::recognizer::RecCfg) {
         cfg.device_min_x = self.min_x;
@@ -463,8 +498,7 @@ fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::Virtual
         builder = builder.with_keys(&set)?;
     }
     {
-        let props: evdev::AttributeSet<evdev::PropType> =
-            dev.properties().iter().collect();
+        let props: evdev::AttributeSet<evdev::PropType> = dev.properties().iter().collect();
         builder = builder.with_properties(&props)?;
     }
     if let Some(axes) = dev.supported_absolute_axes() {
@@ -474,7 +508,14 @@ fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::Virtual
             let ai = &abs_state[idx];
             let setup = evdev::UinputAbsSetup::new(
                 axis,
-                evdev::AbsInfo::new(ai.value, ai.minimum, ai.maximum, ai.fuzz, ai.flat, ai.resolution),
+                evdev::AbsInfo::new(
+                    ai.value,
+                    ai.minimum,
+                    ai.maximum,
+                    ai.fuzz,
+                    ai.flat,
+                    ai.resolution,
+                ),
             );
             builder = builder.with_absolute_axis(&setup)?;
         }
@@ -521,11 +562,18 @@ fn device_loop(
     };
     let mut st = LoopState::new();
     let mut virt = virt;
-    let ctx = LoopCtx { shared: &shared, cmd_tx: &cmd_tx, sig_tx: &sig_tx };
+    let ctx = LoopCtx {
+        shared: &shared,
+        cmd_tx: &cmd_tx,
+        sig_tx: &sig_tx,
+    };
     let mut config_mtime: Option<SystemTime> = std::fs::metadata(&shared.config_path)
         .and_then(|m| m.modified())
         .ok();
-    let mut pollfds = [nix::poll::PollFd::new(unsafe { std::os::unix::io::BorrowedFd::borrow_raw(raw_fd) }, nix::poll::PollFlags::POLLIN)];
+    let mut pollfds = [nix::poll::PollFd::new(
+        unsafe { std::os::unix::io::BorrowedFd::borrow_raw(raw_fd) },
+        nix::poll::PollFlags::POLLIN,
+    )];
     let mut read_buf = vec![0u8; 65536];
 
     loop {
@@ -573,7 +621,10 @@ fn device_loop(
             log("frame-mode watchdog: released stuck buffer/suppress");
         }
 
-        let ready = match nix::poll::poll(&mut pollfds, nix::poll::PollTimeout::try_from(std::time::Duration::from_millis(25)).unwrap()) {
+        let ready = match nix::poll::poll(
+            &mut pollfds,
+            nix::poll::PollTimeout::try_from(std::time::Duration::from_millis(25)).unwrap(),
+        ) {
             Ok(n) => n > 0,
             Err(_) => false,
         };
@@ -603,10 +654,14 @@ fn device_loop(
                     let mut off = 0usize;
                     while off + 24 <= n {
                         let sec = i64::from_le_bytes(read_buf[off..off + 8].try_into().unwrap());
-                        let usec = i64::from_le_bytes(read_buf[off + 8..off + 16].try_into().unwrap());
-                        let t = u16::from_le_bytes(read_buf[off + 16..off + 18].try_into().unwrap());
-                        let c = u16::from_le_bytes(read_buf[off + 18..off + 20].try_into().unwrap());
-                        let v = i32::from_le_bytes(read_buf[off + 20..off + 24].try_into().unwrap());
+                        let usec =
+                            i64::from_le_bytes(read_buf[off + 8..off + 16].try_into().unwrap());
+                        let t =
+                            u16::from_le_bytes(read_buf[off + 16..off + 18].try_into().unwrap());
+                        let c =
+                            u16::from_le_bytes(read_buf[off + 18..off + 20].try_into().unwrap());
+                        let v =
+                            i32::from_le_bytes(read_buf[off + 20..off + 24].try_into().unwrap());
                         let ts = sec as f64 * 1000.0 + usec as f64 / 1000.0;
                         st.pending.push(RawEv { t, c, v, ts });
                         if t == EV_SYN && c == SYN_REPORT {
@@ -664,14 +719,15 @@ impl DaemonApi {
         let now = epoch_ms();
         let d = dir.clone().unwrap_or_default();
         let s = if d == "left" || d == "up" { -1.0 } else { 1.0 };
-        let mk = |kind: &str, fingers: u32, dir: &str, phase: &str, dist: f64, ts: f64| GestureEvent {
-            kind: kind.into(),
-            fingers,
-            direction: dir.into(),
-            phase: phase.into(),
-            distance: dist,
-            timestamp_ms: ts,
-        };
+        let mk =
+            |kind: &str, fingers: u32, dir: &str, phase: &str, dist: f64, ts: f64| GestureEvent {
+                kind: kind.into(),
+                fingers,
+                direction: dir.into(),
+                phase: phase.into(),
+                distance: dist,
+                timestamp_ms: ts,
+            };
         let evs: Vec<GestureEvent> = match kind.as_str() {
             "tap" => vec![mk("tap", fingers, "", "tap", 0.0, now)],
             "cornerdbl" => vec![mk("corner_double", 3, &d, "tap", 0.0, now)],
@@ -788,7 +844,10 @@ async fn main() {
     if !config_path.exists() {
         let cfg = Config::default();
         if cfg.save(&config_path).is_ok() {
-            log(&format!("created default config at {}", config_path.display()));
+            log(&format!(
+                "created default config at {}",
+                config_path.display()
+            ));
         }
     }
     let initial_cfg = load_config(&config_path);
@@ -886,9 +945,20 @@ async fn main() {
                 }
             }
             if !grabbing {
-                log(&format!("listening (passive): {} @ {}", dev_name, dev_path.display()));
+                log(&format!(
+                    "listening (passive): {} @ {}",
+                    dev_name,
+                    dev_path.display()
+                ));
             }
-            device_loop(dev, virt, shared2.clone(), cmd_tx.clone(), sig_tx.clone(), dims);
+            device_loop(
+                dev,
+                virt,
+                shared2.clone(),
+                cmd_tx.clone(),
+                sig_tx.clone(),
+                dims,
+            );
             log("device session ended (suspend/disconnect?); rescanning in 2s");
             std::thread::sleep(std::time::Duration::from_secs(2));
         });
@@ -912,7 +982,9 @@ async fn main() {
     std::process::exit(0);
 }
 
-async fn build_dbus_connection(shared: Arc<Shared>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn build_dbus_connection(
+    shared: Arc<Shared>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let api = DaemonApi { shared };
     let _conn = zbus::connection::Builder::session()?
         .name(DBUS_NAME)?
@@ -931,16 +1003,58 @@ mod candidate_tests {
 
     #[test]
     fn rejects_touchscreens() {
-        assert!(!is_touchpad_candidate("ELAN Touchpad", true, true, true, true));
-        assert!(!is_touchpad_candidate("Goodix Touchscreen", true, false, true, true));
+        assert!(!is_touchpad_candidate(
+            "ELAN Touchpad",
+            true,
+            true,
+            true,
+            true
+        ));
+        assert!(!is_touchpad_candidate(
+            "Goodix Touchscreen",
+            true,
+            false,
+            true,
+            true
+        ));
     }
 
     #[test]
     fn accepts_touchpads() {
-        assert!(is_touchpad_candidate("ELAN0787:00 04F3:321A Touchpad", false, true, true, true));
-        assert!(is_touchpad_candidate("Synaptics TM3276", false, true, true, true)); // BTN_TOOL_FINGER counts as pointer-like
-        assert!(!is_touchpad_candidate("Generic Device", false, false, true, true));
-        assert!(!is_touchpad_candidate("Some Mouse", false, true, false, true));
-        assert!(!is_touchpad_candidate("GestureFlow Virtual Touchpad", false, true, true, true));
+        assert!(is_touchpad_candidate(
+            "ELAN0787:00 04F3:321A Touchpad",
+            false,
+            true,
+            true,
+            true
+        ));
+        assert!(is_touchpad_candidate(
+            "Synaptics TM3276",
+            false,
+            true,
+            true,
+            true
+        )); // BTN_TOOL_FINGER counts as pointer-like
+        assert!(!is_touchpad_candidate(
+            "Generic Device",
+            false,
+            false,
+            true,
+            true
+        ));
+        assert!(!is_touchpad_candidate(
+            "Some Mouse",
+            false,
+            true,
+            false,
+            true
+        ));
+        assert!(!is_touchpad_candidate(
+            "GestureFlow Virtual Touchpad",
+            false,
+            true,
+            true,
+            true
+        ));
     }
 }

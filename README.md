@@ -1,15 +1,21 @@
 # GestureFlow
 
+[![CI](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/ouzckmk/GestureFlow)](https://github.com/ouzckmk/GestureFlow/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 > **Beta:** Developed and tested on Pop!_OS 26.04 (COSMIC) with an ELAN
 > touchpad. Reports from other distros/desktops/touchpads are welcome
 > (please include `libinput list-devices`).
 
-<!--
-Screenshots / demo GIF — drop media into docs/ and uncomment:
-![GestureFlow settings](docs/screenshot-settings.png)
-![GestureFlow in action](docs/demo.gif)
+## Screenshots
+
+<!-- Drop media into docs/assets/ and uncomment:
+![Gestures tab](docs/assets/settings-gestures.png)
+![Detection Mode tab](docs/assets/settings-detection.png)
+![Gestures in action](docs/assets/demo.gif)
 -->
 
 ## Features
@@ -37,10 +43,11 @@ Screenshots / demo GIF — drop media into docs/ and uncomment:
 
 ## Install
 
-**Option A — .deb package** (from the [latest release](https://github.com/ouzckmk/GestureFlow/releases)):
+**Option A — .deb package:** download the `.deb` from the
+[latest release](https://github.com/ouzckmk/GestureFlow/releases/latest), then:
 
 ```bash
-sudo apt install ./gestureflow_1.0.0_amd64.deb
+sudo apt install ./gestureflow_*_amd64.deb
 systemctl --user enable --now gestureflow.service
 ```
 

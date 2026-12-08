@@ -55,9 +55,9 @@ impl Default for RecCfg {
 
 #[derive(Clone, Debug)]
 pub struct GestureEvent {
-    pub kind: String,      // swipe | pinch | tap | corner_double
+    pub kind: String, // swipe | pinch | tap | corner_double
     pub fingers: u32,
-    pub direction: String, // left/right/up/down/in/out/corner name/"" 
+    pub direction: String, // left/right/up/down/in/out/corner name/""
     pub phase: String,     // start | repeat | end | tap
     pub distance: f64,
     pub timestamp_ms: f64,
@@ -185,7 +185,13 @@ impl Recognizer {
         self.cfg = cfg;
     }
 
-    pub fn feed(&mut self, ev_type: u16, ev_code: u16, ev_value: i32, ts_ms: f64) -> Vec<GestureEvent> {
+    pub fn feed(
+        &mut self,
+        ev_type: u16,
+        ev_code: u16,
+        ev_value: i32,
+        ts_ms: f64,
+    ) -> Vec<GestureEvent> {
         if ev_type == EV_SYN && ev_code == SYN_REPORT {
             self.frames += 1;
             return self.on_frame(ts_ms);
@@ -193,8 +199,16 @@ impl Recognizer {
         if ev_type != EV_ABS {
             return Vec::new();
         }
-        let norm_xv = if ev_code == ABS_MT_POSITION_X { Some(self.norm_x(ev_value)) } else { None };
-        let norm_yv = if ev_code == ABS_MT_POSITION_Y { Some(self.norm_y(ev_value)) } else { None };
+        let norm_xv = if ev_code == ABS_MT_POSITION_X {
+            Some(self.norm_x(ev_value))
+        } else {
+            None
+        };
+        let norm_yv = if ev_code == ABS_MT_POSITION_Y {
+            Some(self.norm_y(ev_value))
+        } else {
+            None
+        };
         let slot = self.slots.entry(self.cur_slot).or_insert_with(|| Slot {
             tracking_id: -1,
             tool_type: 1,
@@ -274,7 +288,11 @@ impl Recognizer {
                 count += 1;
             }
         }
-        if count == 0 { 0.0 } else { total / count as f64 }
+        if count == 0 {
+            0.0
+        } else {
+            total / count as f64
+        }
     }
 
     fn ev(cand: &Candidate, phase: &str, ts: f64, value: f64, dir: Option<&str>) -> GestureEvent {
@@ -286,7 +304,11 @@ impl Recognizer {
         GestureEvent {
             kind: kind.to_string(),
             fingers: cand.fingers,
-            direction: dir.or(cand.last_dir.as_deref()).or(cand.locked_dir.as_deref()).unwrap_or("").to_string(),
+            direction: dir
+                .or(cand.last_dir.as_deref())
+                .or(cand.locked_dir.as_deref())
+                .unwrap_or("")
+                .to_string(),
             phase: phase.to_string(),
             distance: value,
             timestamp_ms: ts,
@@ -567,7 +589,11 @@ impl Recognizer {
                     cand.emitted = 1;
                     let value = match kind {
                         LockKind::Swipe => {
-                            if axis == Some('h') { dx } else { dy }
+                            if axis == Some('h') {
+                                dx
+                            } else {
+                                dy
+                            }
                         }
                         LockKind::Pinch => {
                             if cand.start_pinch > 0.0 {
@@ -672,7 +698,10 @@ mod tests {
     }
     impl Harness {
         fn new() -> Self {
-            Harness { rec: Recognizer::new(RecCfg::default()), ts: 0.0 }
+            Harness {
+                rec: Recognizer::new(RecCfg::default()),
+                ts: 0.0,
+            }
         }
         fn step(&mut self, pts: &[(f64, f64)], dt: f64) -> Vec<GestureEvent> {
             self.ts += dt;
@@ -697,17 +726,28 @@ mod tests {
     fn swipe_right_4() {
         let mut h = Harness::new();
         let evs = h.swipe(4, 400.0, 0.0);
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "start"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "end"));
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "swipe_4_right" && e.phase == "start"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "swipe_4_right" && e.phase == "end"));
     }
 
     #[test]
     fn swipe_left_and_up() {
         let mut h = Harness::new();
         let evs = h.swipe(3, -400.0, 0.0);
-        assert!(evs.iter().any(|e| e.key() == "swipe_3_left" && e.phase == "start"));
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "swipe_3_left" && e.phase == "start"));
         let evs = h.swipe(5, 0.0, -400.0);
-        assert!(evs.iter().any(|e| e.key() == "swipe_5_up" && e.phase == "start"));
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "swipe_5_up" && e.phase == "start"));
     }
 
     #[test]
@@ -734,10 +774,19 @@ mod tests {
         // widen pinch: move fingers apart around centre
         let wide = vec![(1900.0 - 400.0, 1200.0), (1900.0 + 400.0, 1200.0)];
         evs.extend(h.step(&wide, 24.0));
-        assert!(evs.iter().any(|e| e.key() == "pinch_2_out" && e.phase == "start"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "pinch_2_out" && e.phase == "start"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
         // reverse back in
         evs.extend(h.step(&base, 24.0));
-        assert!(evs.iter().any(|e| e.key() == "pinch_2_in"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert!(
+            evs.iter().any(|e| e.key() == "pinch_2_in"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
         let _ = base;
     }
 
@@ -751,8 +800,17 @@ mod tests {
         evs.extend(h.step(&shift(&base, 200.0, 0.0), 24.0));
         evs.extend(h.step(&shift(&base, -100.0, 0.0), 24.0));
         evs.extend(h.release());
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "start"));
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_left" && e.phase == "repeat"), "{:?}", evs.iter().map(|e| (e.key(), e.phase.clone())).collect::<Vec<_>>());
+        assert!(evs
+            .iter()
+            .any(|e| e.key() == "swipe_4_right" && e.phase == "start"));
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "swipe_4_left" && e.phase == "repeat"),
+            "{:?}",
+            evs.iter()
+                .map(|e| (e.key(), e.phase.clone()))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -764,7 +822,12 @@ mod tests {
         h.step(&spread(1, 250.0, 250.0), 16.0);
         let evs = h.release();
         let dbl: Vec<_> = evs.iter().filter(|e| e.kind == "corner_double").collect();
-        assert_eq!(dbl.len(), 1, "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert_eq!(
+            dbl.len(),
+            1,
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
         assert_eq!(dbl[0].key(), "cornerdbl_top_left");
     }
 
@@ -820,7 +883,12 @@ mod normalization_tests {
         let mut evs = frame(&mut rec, &base, 16.0);
         let shifted: Vec<(i32, i32)> = base.iter().map(|(x, y)| (x + 300, *y)).collect();
         evs.extend(frame(&mut rec, &shifted, 32.0));
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "start"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "swipe_4_right" && e.phase == "start"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -836,7 +904,12 @@ mod normalization_tests {
         let mut evs = frame(&mut rec, &base, 16.0);
         let shifted: Vec<(i32, i32)> = base.iter().map(|(x, y)| (x + 50, *y)).collect();
         evs.extend(frame(&mut rec, &shifted, 32.0));
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "start"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "swipe_4_right" && e.phase == "start"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -852,6 +925,11 @@ mod normalization_tests {
         let mut evs = frame(&mut rec, &base, 16.0);
         let shifted: Vec<(i32, i32)> = base.iter().map(|(x, y)| (x + 260, *y)).collect();
         evs.extend(frame(&mut rec, &shifted, 32.0));
-        assert!(evs.iter().any(|e| e.key() == "swipe_4_right" && e.phase == "start"), "{:?}", evs.iter().map(|e| e.key()).collect::<Vec<_>>());
+        assert!(
+            evs.iter()
+                .any(|e| e.key() == "swipe_4_right" && e.phase == "start"),
+            "{:?}",
+            evs.iter().map(|e| e.key()).collect::<Vec<_>>()
+        );
     }
 }

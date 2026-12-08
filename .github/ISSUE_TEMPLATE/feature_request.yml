@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement or a new gesture/action
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: Summary
+      description: What would you like GestureFlow to do?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Motivation
+      description: Why would this be useful? What workflow does it enable?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: How should it work (gesture, action, settings)? Keep it short.
+  - type: input
+    attributes:
+      label: Desktop environment & touchpad
+      description: e.g. GNOME on Ubuntu 24.04, Synaptics touchpad
+      placeholder: GNOME / Synaptics

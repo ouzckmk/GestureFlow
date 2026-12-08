@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-daemon
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Rust tests
+        working-directory: rust-daemon
+        run: cargo test --release
+
+      - name: Python tests
+        run: python3 -m unittest tests.test_recognizer -v
+
+      - name: Build .deb package
+        run: ./scripts/build-deb.sh
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: sha256sum gestureflow_*.deb > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            dist/gestureflow_*.deb dist/SHA256SUMS.txt \
+            --title "GestureFlow ${{ github.ref_name }}" \
+            --generate-notes \
+            --verify-tag

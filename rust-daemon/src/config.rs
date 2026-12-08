@@ -68,11 +68,28 @@ pub struct Config {
 }
 
 const ACTIONS: &[&str] = &[
-    "none", "volume_up", "volume_down", "mute", "brightness_up", "brightness_down",
-    "app_next", "app_prev", "workspace_next", "workspace_prev", "workspace_goto",
-    "workspace_overview", "app_launcher", "window_close", "window_maximize",
-    "window_minimize", "launch", "command", "shortcut", "media_play_pause",
-    "media_next", "media_prev",
+    "none",
+    "volume_up",
+    "volume_down",
+    "mute",
+    "brightness_up",
+    "brightness_down",
+    "app_next",
+    "app_prev",
+    "workspace_next",
+    "workspace_prev",
+    "workspace_goto",
+    "workspace_overview",
+    "app_launcher",
+    "window_close",
+    "window_maximize",
+    "window_minimize",
+    "launch",
+    "command",
+    "shortcut",
+    "media_play_pause",
+    "media_next",
+    "media_prev",
 ];
 
 pub fn parse_gesture_key(key: &str) -> Option<(String, u32, Option<String>)> {
@@ -152,8 +169,22 @@ impl Default for Config {
         let mut add = |k: &str, v: Binding| {
             bindings.insert(k.into(), v);
         };
-        add("swipe_3_left", Binding { step_mode: Some("step".into()), step_px: Some(260), ..b("app_next", true) });
-        add("swipe_3_right", Binding { step_mode: Some("step".into()), step_px: Some(260), ..b("app_prev", true) });
+        add(
+            "swipe_3_left",
+            Binding {
+                step_mode: Some("step".into()),
+                step_px: Some(260),
+                ..b("app_next", true)
+            },
+        );
+        add(
+            "swipe_3_right",
+            Binding {
+                step_mode: Some("step".into()),
+                step_px: Some(260),
+                ..b("app_prev", true)
+            },
+        );
         add("swipe_4_right", b("volume_up", true));
         add("swipe_4_left", b("volume_down", true));
         add("swipe_4_up", b("brightness_up", true));
@@ -234,7 +265,10 @@ pub fn merge_config(raw: &serde_json::Value) -> Config {
         };
         set("swipe_start_px", &mut cfg.recognizer.swipe_start_px);
         set("swipe_step_px", &mut cfg.recognizer.swipe_step_px);
-        set("swipe_min_repeat_ms", &mut cfg.recognizer.swipe_min_repeat_ms);
+        set(
+            "swipe_min_repeat_ms",
+            &mut cfg.recognizer.swipe_min_repeat_ms,
+        );
         set("swipe_dir_ratio", &mut cfg.recognizer.swipe_dir_ratio);
         set("pinch_start_ratio", &mut cfg.recognizer.pinch_start_ratio);
         set("pinch_step_ratio", &mut cfg.recognizer.pinch_step_ratio);
@@ -267,7 +301,10 @@ pub fn merge_config(raw: &serde_json::Value) -> Config {
                 _ => continue,
             };
             let mut entry = b(&action, false);
-            entry.repeat = vobj.get("repeat").and_then(|x| x.as_bool()).unwrap_or(false);
+            entry.repeat = vobj
+                .get("repeat")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
             for (json_key, slot) in [
                 ("command", &mut entry.command),
                 ("shortcut", &mut entry.shortcut),
@@ -350,7 +387,10 @@ impl Config {
 
         let mut binds = serde_json::Map::new();
         for (k, v) in &self.bindings {
-            binds.insert(k.clone(), serde_json::to_value(v).unwrap_or(serde_json::Value::Null));
+            binds.insert(
+                k.clone(),
+                serde_json::to_value(v).unwrap_or(serde_json::Value::Null),
+            );
         }
         serde_json::json!({
             "version": 1,
