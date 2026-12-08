@@ -79,9 +79,9 @@ jobs:
             test -f /usr/lib/gestureflow/gestureflow/gui/app.py
           '
 
-      - name: Smoke test .rpm in Fedora 41 container
+      - name: Smoke test .rpm in Fedora latest container
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist fedora:41 bash -euc '
+          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist fedora:latest bash -euc '
             dnf install -y ./gestureflow-*.x86_64.rpm
             gestureflow-daemon --version
             PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
