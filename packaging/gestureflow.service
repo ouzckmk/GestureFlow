@@ -1,5 +1,5 @@
 [Unit]
-Description=GestureFlow touchpad gesture daemon (Pop!_OS/COSMIC)
+Description=GestureFlow touchpad gesture daemon
 After=graphical-session.target
 Wants=graphical-session.target
 

@@ -44,3 +44,48 @@ jobs:
         run: python3 -m compileall -q gestureflow tests
       - name: GUI/config unit tests
         run: python3 -m unittest tests.test_config_models tests.test_gui_imports -v
+
+  package-smoke-test:
+    name: Package smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-daemon
+
+      - name: Build .deb package
+        run: ./scripts/build-deb.sh
+
+      - name: Install nfpm
+        run: |
+          curl -sL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz -o /tmp/nfpm.tar.gz
+          tar xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
+
+      - name: Build .rpm package
+        run: ./scripts/build-rpm.sh
+
+      - name: Smoke test .deb in Ubuntu 24.04 container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist ubuntu:24.04 bash -euc '
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ./gestureflow_*_amd64.deb
+            gestureflow-daemon --version
+            PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
+            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/systemd/user/gestureflow.service
+            test -f /usr/lib/gestureflow/gestureflow/gui/app.py
+          '
+
+      - name: Smoke test .rpm in Fedora 41 container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist fedora:41 bash -euc '
+            dnf install -y ./gestureflow-*.x86_64.rpm
+            gestureflow-daemon --version
+            PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
+            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/systemd/user/gestureflow.service
+            test -f /usr/lib/gestureflow/gestureflow/gui/app.py
+          '

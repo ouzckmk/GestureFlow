@@ -48,6 +48,29 @@ jobs:
       - name: Build .rpm package
         run: VERSION="${GITHUB_REF_NAME#v}" ./scripts/build-rpm.sh
 
+      - name: Smoke test .deb in Ubuntu 24.04 container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist ubuntu:24.04 bash -euc '
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ./gestureflow_*_amd64.deb
+            gestureflow-daemon --version
+            PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
+            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/systemd/user/gestureflow.service
+            test -f /usr/lib/gestureflow/gestureflow/gui/app.py
+          '
+
+      - name: Smoke test .rpm in Fedora 41 container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -w /dist fedora:41 bash -euc '
+            dnf install -y ./gestureflow-*.x86_64.rpm
+            gestureflow-daemon --version
+            PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
+            test -f /lib/udev/rules.d/99-gestureflow.rules
+            test -f /usr/lib/systemd/user/gestureflow.service
+            test -f /usr/lib/gestureflow/gestureflow/gui/app.py
+          '
+
       - name: Verify artifacts
         run: |
           dpkg-deb -c dist/gestureflow_*.deb >/dev/null
