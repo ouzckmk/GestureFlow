@@ -12,11 +12,11 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 
 ## Screenshots
 
-<!-- Drop media into docs/assets/ and uncomment:
 ![Gestures tab](docs/assets/settings-gestures.png)
+
 ![Detection Mode tab](docs/assets/settings-detection.png)
-![Gestures in action](docs/assets/demo.gif)
--->
+
+![Switching finger counts and corners](docs/assets/demo.gif)
 
 ## Features
 
