@@ -1,17 +1,19 @@
 """Action editor dialog (per-gesture binding + fine tuning)."""
+import os
 import shlex
 import shutil
 
 from gi.repository import Gdk, Gio, Gtk
 
-from ..models import SHORTCUT_KEY_NAMES
-from .common import ACTION_LABELS, list_apps, _service_reason
+from ..models import SHORTCUT_KEY_NAMES, split_shortcut
+from .common import ACTION_LABELS, _service_reason, list_apps
+
 
 class ActionEditor(Gtk.Dialog):
     """Compact single-column action editor (Stitch design).
 
     Only the field relevant to the selected action is shown. Validation
-    explains *why* a value is rejected, inline, and disables Kaydet.
+    explains *why* a value is rejected, inline, and disables Save.
     Fine-tuning (gain / repeat interval) lives in an expander.
     """
     CONTINUOUS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
@@ -34,9 +36,9 @@ class ActionEditor(Gtk.Dialog):
         self._warn.set_visible(False)
         box.pack_start(self._warn, False, False, 0)
 
-        # Eylem
-        eylem_lbl = Gtk.Label(label="Eylem", xalign=0)
-        box.pack_start(eylem_lbl, False, False, 0)
+        # Action
+        action_lbl = Gtk.Label(label="Action", xalign=0)
+        box.pack_start(action_lbl, False, False, 0)
         self.combo = Gtk.ComboBoxText()
         for k, label in ACTION_LABELS.items():
             self.combo.append(k, label)
@@ -201,7 +203,7 @@ class ActionEditor(Gtk.Dialog):
             if proxy is not None:
                 proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 400, None)
                 ok = True
-        except Exception:
+        except Exception:  # noqa: BLE001
             ok = False
         if not ok:
             self._warn.set_text(
@@ -290,15 +292,13 @@ class ActionEditor(Gtk.Dialog):
                 reason = "Shortcut cannot be empty: type a combination or use Capture Keys."
             else:
                 known = SHORTCUT_KEY_NAMES
-                for tok in text.replace("-", "+").split("+"):
-                    t = tok.strip().lower()
-                    if t and t not in known:
+                for tok in split_shortcut(text):
+                    if tok.lower() not in known:
                         reason = (f"Could not parse shortcut: '{tok.strip()}' is not a known key. "
                                   "Examples: Super+T, Ctrl+Alt+Left, F5.")
                         break
-        elif action == "launch":
-            if not getattr(self, "app_id", None):
-                reason = "No application selected: use the Select… button to pick one from the list."
+        elif action == "launch" and not getattr(self, "app_id", None):
+            reason = "No application selected: use the Select… button to pick one from the list."
         if reason:
             self._error.set_text("⚠ " + reason)
             self._error.set_visible(True)
@@ -325,12 +325,12 @@ class ActionEditor(Gtk.Dialog):
                 mods.append("Alt")
             if state & Gdk.ModifierType.SUPER_MASK:
                 mods.append("Super")
-            if state & Gdk.ModifierType.SHIFT_MASK and len(mods) == 0:
+            if state & Gdk.ModifierType.SHIFT_MASK:
                 mods.append("Shift")
             name = Gdk.keyval_name(event.keyval)
             if name and name.lower() not in ("control_l", "control_r", "alt_l", "alt_r",
                                              "super_l", "super_r", "shift_l", "shift_r", "iso_level3_shift"):
-                pretty = {"KP_0": "0", "plus": "+", "minus": "-"}
+                pretty = {"KP_0": "0", "plus": "plus", "minus": "minus"}
                 key_name = pretty.get(name, name)
                 if len(key_name) == 1:
                     key_name = key_name.upper()
@@ -368,7 +368,7 @@ class ActionEditor(Gtk.Dialog):
             try:
                 img = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG) \
                     if icon is not None else Gtk.Label(label="•")
-            except Exception:
+            except Exception:  # noqa: BLE001
                 img = Gtk.Label(label="•")
             img.set_size_request(32, 32)
             h.pack_start(img, False, False, 0)
@@ -386,8 +386,6 @@ class ActionEditor(Gtk.Dialog):
     def _build_app_picker(self):
         dlg = Gtk.Dialog(title="Select Application", transient_for=self, flags=0)
         dlg.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Select", Gtk.ResponseType.OK)
-        btns = [c for c in dlg.get_action_area().get_children()
-                if isinstance(c, Gtk.Button)]
         dlg.set_default_size(520, 520)
         box = dlg.get_content_area()
         box.set_spacing(10)

@@ -103,11 +103,11 @@ def list_apps():
         try:
             if info.get_is_hidden() or info.get_is_nodisplay():
                 continue
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
         try:
             icon = info.get_icon()
-        except Exception:
+        except Exception:  # noqa: BLE001
             icon = None
         apps.append((info.get_display_name() or app_id, app_id, icon))
     apps.sort(key=lambda x: x[0].lower())
@@ -133,7 +133,7 @@ def _service_reason():
     """Human-readable reason why the daemon is unreachable, with a fix hint."""
     try:
         r = subprocess.run(["systemctl", "--user", "is-active", "gestureflow.service"],
-                           capture_output=True, text=True, timeout=3)
+                           check=False, capture_output=True, text=True, timeout=3)
         state = (r.stdout or "").strip()
         if state == "active":
             return ("service looks active but D-Bus is not responding "
@@ -142,7 +142,7 @@ def _service_reason():
         if state == "failed":
             res = subprocess.run(["systemctl", "--user", "show", "-p", "Result",
                                   "--value", "gestureflow.service"],
-                                 capture_output=True, text=True, timeout=3).stdout.strip()
+                                 check=False, capture_output=True, text=True, timeout=3).stdout.strip()
             return (f"service crashed (Result={res or '?'}); recent log lines: "
                     "journalctl --user -u gestureflow -n 20")
         if state == "inactive":
@@ -150,7 +150,7 @@ def _service_reason():
                     "'systemctl --user start gestureflow'")
         if "could not be found" in (r.stderr or "") or state == "not-found":
             return "service unit is not installed; run ./install.sh"
-        return f"systemctl durumu: {state or 'bilinmiyor'}"
-    except Exception as exc:
+        return f"systemctl status: {state or 'unknown'}"
+    except Exception as exc:  # noqa: BLE001
         return f"could not query status ({exc})"
 

@@ -41,6 +41,10 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 | 2–5 finger tap | Play-pause / overview / launcher / mute |
 | Corner double-tap | Close / maximize / minimize window |
 
+Note: 2-finger taps (`tap_2`, by default play/pause) are not suppressed on
+the virtual touchpad, so they fire alongside the desktop's right-click
+behavior unless the `tap_2` binding is set to `None`.
+
 ## Install
 
 **Debian / Ubuntu / Pop!_OS (.deb):** download the `.deb` from the
@@ -101,7 +105,7 @@ gestures then apply too.
 only. Other distros, desktop environments (GNOME/KDE presets are
 provided but less tested) and touchpad models (Synaptics, Alps, Apple
 Magic Trackpad, ...) are expected to mostly work, but may have rough
-edges — please file a [bug report](.github/ISSUE_TEMPLATE/bug_report.yml)
+edges — please file a [bug report](https://github.com/ouzckmk/GestureFlow/issues/new?template=bug_report.yml)
 with your `libinput list-devices` output if something behaves differently.
 
 ## Troubleshooting

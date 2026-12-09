@@ -344,8 +344,8 @@ impl Recognizer {
             );
             self.diag_seq += 1;
         } else {
-            let w = 3831.0; // normalized reference width
-            let h = 2424.0; // normalized reference height
+            let w = self.norm_x(self.cfg.device_width as i32).max(1.0);
+            let h = self.norm_y(self.cfg.device_height as i32).max(1.0);
             let fx = cand.last_cx / w;
             let fy = cand.last_cy / h;
             let horiz = if fx < cfg.corner_frac {
@@ -433,14 +433,16 @@ impl Recognizer {
         if let Some((_, fingers, pts)) = self.pending_corner.clone() {
             if now_ms - pts > self.cfg.corner_double_ms {
                 self.pending_corner = None;
-                events.push(GestureEvent {
-                    kind: "tap".into(),
-                    fingers,
-                    direction: String::new(),
-                    phase: "tap".into(),
-                    distance: 0.0,
-                    timestamp_ms: now_ms,
-                });
+                if fingers >= 2 {
+                    events.push(GestureEvent {
+                        kind: "tap".into(),
+                        fingers,
+                        direction: String::new(),
+                        phase: "tap".into(),
+                        distance: 0.0,
+                        timestamp_ms: now_ms,
+                    });
+                }
             }
         }
         events
@@ -850,6 +852,39 @@ mod tests {
         let taps: Vec<_> = out.iter().filter(|e| e.phase == "tap").collect();
         assert_eq!(taps.len(), 1);
         assert_eq!(taps[0].key(), "tap_3");
+    }
+
+    #[test]
+    fn corner_single_finger_timeout_emits_no_tap() {
+        let mut h = Harness::new();
+        h.step(&spread(1, 250.0, 250.0), 16.0);
+        let evs = h.release();
+        assert!(evs.iter().all(|e| e.phase != "tap")); // pending held
+        let out = h.rec.poll(h.ts + 400.0);
+        assert!(out.is_empty(), "{out:?}");
+        assert!(h.rec.poll(h.ts + 800.0).is_empty());
+    }
+
+    #[test]
+    fn right_corner_double_tap_on_smaller_touchpad() {
+        let mut cfg = RecCfg::default();
+        cfg.device_res_x = 32.0;
+        cfg.device_res_y = 32.0;
+        cfg.device_width = 2600.0;
+        cfg.device_height = 1700.0;
+        let mut rec = Recognizer::new(cfg);
+        // Centroid x=2400 is past 84% of the 2600-wide pad (right corner),
+        // but would be mid-pad on the 3831-wide reference device.
+        let pts = [(2320.0, 220.0), (2480.0, 220.0)];
+        let mut evs = frame(&mut rec, &pts, 16.0);
+        evs.extend(frame(&mut rec, &[], 32.0));
+        evs.extend(frame(&mut rec, &[], 48.0));
+        evs.extend(frame(&mut rec, &pts, 108.0));
+        evs.extend(frame(&mut rec, &[], 124.0));
+        evs.extend(frame(&mut rec, &[], 140.0));
+        let dbl: Vec<_> = evs.iter().filter(|e| e.kind == "corner_double").collect();
+        assert_eq!(dbl.len(), 1, "{evs:?}");
+        assert_eq!(dbl[0].key(), "cornerdbl_top_right");
     }
 
     #[test]

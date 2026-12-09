@@ -67,6 +67,8 @@ fn keymap() -> &'static HashMap<String, Key> {
         add("bracketleft", Key::KEY_LEFTBRACE);
         add("bracketright", Key::KEY_RIGHTBRACE);
         add("=", Key::KEY_EQUAL);
+        add("equal", Key::KEY_EQUAL);
+        add("+", Key::KEY_EQUAL);
         add("-", Key::KEY_MINUS);
         for i in 0..26u8 {
             let ch = (b'a' + i) as char;
@@ -136,17 +138,52 @@ fn keymap() -> &'static HashMap<String, Key> {
     })
 }
 
+fn split_shortcut_tokens(text: &str) -> Vec<String> {
+    // Mirrors gestureflow.models.split_shortcut: '+' (and '-' for hyphen-
+    // separated combos) delimit tokens, except a trailing '+' after a '+'
+    // delimiter or a trailing '-' after a '+'/'-' delimiter is the '+'/'-'
+    // key itself, keeping Ctrl+-, Ctrl++ and Ctrl-A intact.
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        let is_last = i + 1 == chars.len();
+        if ch == '+' {
+            let is_plus_key = is_last && (i == 0 || chars[i - 1] == '+');
+            if !current.trim().is_empty() {
+                tokens.push(current.trim().to_string());
+            }
+            current.clear();
+            if is_plus_key {
+                tokens.push("+".to_string());
+            }
+        } else if ch == '-' {
+            let is_minus_key = is_last && (i == 0 || chars[i - 1] == '+' || chars[i - 1] == '-');
+            if !current.trim().is_empty() {
+                tokens.push(current.trim().to_string());
+            }
+            current.clear();
+            if is_minus_key {
+                tokens.push("-".to_string());
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.trim().is_empty() {
+        tokens.push(current.trim().to_string());
+    }
+    tokens
+}
+
 pub fn parse_shortcut(text: &str) -> Option<Vec<Key>> {
     if text.is_empty() {
         return None;
     }
     let map = keymap();
     let mut out = Vec::new();
-    for tok in text.replace('-', "+").split('+') {
-        let t = tok.trim().to_lowercase();
-        if t.is_empty() {
-            continue;
-        }
+    for tok in split_shortcut_tokens(text) {
+        let t = tok.to_lowercase();
         out.push(*map.get(&t)?);
     }
     if out.is_empty() {
@@ -266,5 +303,65 @@ impl Executor {
         evs.push((Key::KEY_TAB, 0));
         self.emit_keys(&evs);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_shortcut_basic_combos() {
+        assert_eq!(
+            parse_shortcut("Super+T"),
+            Some(vec![Key::KEY_LEFTMETA, Key::KEY_T])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl+Shift+Left"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTSHIFT, Key::KEY_LEFT])
+        );
+        assert_eq!(parse_shortcut("T"), Some(vec![Key::KEY_T]));
+    }
+
+    #[test]
+    fn parse_shortcut_plus_minus_keys() {
+        assert_eq!(
+            parse_shortcut("Ctrl+minus"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_MINUS])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl+plus"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_EQUAL])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl+-"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_MINUS])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl++"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_EQUAL])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl+="),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_EQUAL])
+        );
+        assert_eq!(parse_shortcut("-"), Some(vec![Key::KEY_MINUS]));
+        assert_eq!(parse_shortcut("+"), Some(vec![Key::KEY_EQUAL]));
+        assert_eq!(parse_shortcut("="), Some(vec![Key::KEY_EQUAL]));
+    }
+
+    #[test]
+    fn parse_shortcut_hyphen_separated() {
+        assert_eq!(
+            parse_shortcut("Ctrl-A"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_A])
+        );
+    }
+
+    #[test]
+    fn parse_shortcut_invalid() {
+        assert_eq!(parse_shortcut(""), None);
+        assert_eq!(parse_shortcut("   "), None);
+        assert_eq!(parse_shortcut("Ctrl+Boguskey"), None);
     }
 }

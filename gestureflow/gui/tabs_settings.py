@@ -2,7 +2,7 @@
 
 from gi.repository import Gtk
 
-from .common import PRESETS, _page_title
+from .common import PRESETS, _page_title, _service_reason
 
 
 class SettingsMixin:

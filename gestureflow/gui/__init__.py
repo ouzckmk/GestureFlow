@@ -7,4 +7,4 @@ from .app import main
 from .editor import ActionEditor
 from .window import MainWindow
 
-__all__ = ["MainWindow", "ActionEditor", "main"]
+__all__ = ["ActionEditor", "MainWindow", "main"]

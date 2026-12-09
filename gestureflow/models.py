@@ -81,9 +81,52 @@ SHORTCUT_KEY_NAMES = frozenset(
         "xf86audiostop",
         "plus", "minus", "comma", "period", "slash", "backslash",
         "semicolon", "apostrophe", "bracketleft", "bracketright",
-        "=", "-",
+        "=", "-", "+", "equal",
     }
     | {chr(ord("a") + i) for i in range(26)}
     | {str(i) for i in range(10)}
     | {f"f{i}" for i in range(1, 13)}
 )
+
+
+def split_shortcut(text):
+    """Split a shortcut string into key tokens.
+
+    ``+`` (and ``-`` for hyphen-separated combos such as ``Ctrl-A``) act as
+    delimiters, except that a trailing ``+`` after a ``+`` delimiter or a
+    trailing ``-`` after a ``+``/``-`` delimiter is the ``+``/``-`` key
+    itself. This keeps ``Ctrl+-``, ``Ctrl++``, ``Ctrl+minus`` and
+    ``Ctrl+plus`` intact instead of destroying the final key. The Rust
+    daemon's ``parse_shortcut`` implements the same tokenization.
+    """
+    tokens = []
+    current = ""
+    length = len(text)
+    for i, ch in enumerate(text):
+        if ch == "+":
+            is_plus_key = i == length - 1 and (i == 0 or text[i - 1] == "+")
+            if is_plus_key:
+                if current.strip():
+                    tokens.append(current.strip())
+                tokens.append("+")
+                current = ""
+            else:
+                if current.strip():
+                    tokens.append(current.strip())
+                current = ""
+        elif ch == "-":
+            is_minus_key = i == length - 1 and (i == 0 or text[i - 1] in "+-")
+            if is_minus_key:
+                if current.strip():
+                    tokens.append(current.strip())
+                tokens.append("-")
+                current = ""
+            else:
+                if current.strip():
+                    tokens.append(current.strip())
+                current = ""
+        else:
+            current += ch
+    if current.strip():
+        tokens.append(current.strip())
+    return tokens

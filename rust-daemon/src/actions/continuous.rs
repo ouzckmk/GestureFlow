@@ -260,30 +260,60 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
         let mut bri_max: i32 = 65535;
         loop {
             let pct = q.take().await;
-            let Some(c) = conn2.clone() else { continue };
-            if proxy.is_none() {
-                proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
-                    .await
-                    .ok();
-                if let Some(p) = &proxy {
-                    if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
-                        if v > 0 {
-                            bri_max = v;
+            let mut written = false;
+            if let Some(c) = conn2.clone() {
+                if proxy.is_none() {
+                    proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+                        .await
+                        .ok();
+                    if let Some(p) = &proxy {
+                        if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
+                            if v > 0 {
+                                bri_max = v;
+                            }
                         }
                     }
                 }
-            }
-            if let Some(p) = &proxy {
-                let raw = (pct / 100.0 * bri_max as f64)
-                    .round()
-                    .clamp(0.0, bri_max as f64) as i32;
-                if p.set_property("DisplayBrightness", raw).await.is_err() {
-                    proxy = None;
+                if let Some(p) = &proxy {
+                    let raw = (pct / 100.0 * bri_max as f64)
+                        .round()
+                        .clamp(0.0, bri_max as f64) as i32;
+                    if p.set_property("DisplayBrightness", raw).await.is_ok() {
+                        written = true;
+                    } else {
+                        proxy = None;
+                    }
                 }
             }
-            if proxy.is_none() {
+            if !written && !Executor::brightnessctl_set_pct(pct).await {
                 let _ = Executor::sysfs_write_pct(pct);
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rubber_clamp;
+
+    #[test]
+    fn rubber_clamp_boundaries() {
+        // Inside the range: unchanged.
+        assert_eq!(rubber_clamp(0.0, 100.0), 0.0);
+        assert_eq!(rubber_clamp(50.0, 100.0), 50.0);
+        assert_eq!(rubber_clamp(100.0, 100.0), 100.0);
+        // Overshoot is compressed into the 6% rubber band.
+        let below = rubber_clamp(-10.0, 100.0);
+        assert!(below < 0.0 && below > -6.0, "below={below}");
+        let above = rubber_clamp(110.0, 100.0);
+        assert!(above > 100.0 && above < 106.0, "above={above}");
+        // Monotonic and bounded even for extreme travel.
+        let far = rubber_clamp(1000.0, 100.0);
+        assert!(far > above && far < 106.0, "far={far}");
+        let far_below = rubber_clamp(-1000.0, 100.0);
+        assert!(
+            far_below < below && far_below > -6.0,
+            "far_below={far_below}"
+        );
+    }
 }

@@ -6,7 +6,7 @@ from gi.repository import Gio, GLib, Gtk
 
 from .. import config as config_mod
 from ..models import FINGER_COUNTS
-from .common import DBUS_IFACE, DBUS_NAME, DBUS_PATH, _service_reason, binding_summary
+from .common import DBUS_IFACE, DBUS_NAME, DBUS_PATH, _service_reason
 from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
 from .tabs_settings import SettingsMixin
@@ -22,6 +22,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
         self._row_tunes = {}
         self._current_finger = FINGER_COUNTS[0]
         self._current_segment = FINGER_COUNTS[0]
+        self._selected_key = f"swipe_{FINGER_COUNTS[0]}_left"
+        self._test_btn = None
         self._segments = {}
         self._preset_radios = {}
         self._refreshing = False
@@ -62,10 +64,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
         statusbar.pack_start(self.status_label, True, True, 0)
         test_btn = Gtk.Button(label="Test selected gesture")
         test_btn.connect("clicked", self._on_test_clicked)
+        self._test_btn = test_btn
         statusbar.pack_start(test_btn, False, False, 0)
         root.pack_start(statusbar, False, False, 0)
 
-        self._selected_key = None
+        self._set_selected_key(self._selected_key)
         self._refresh_status()
         GLib.timeout_add(3000, self._refresh_status_cb)
 
@@ -78,8 +81,17 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
     def _on_enabled_toggled(self, switch, _param):
         self.cfg["enabled"] = bool(switch.get_active())
         config_mod.save_config(self.cfg)
+        self._dbus_call_bool("Reload")
         self._refresh_status()
         self.status_label.set_text("Service " + ("enabled" if self.cfg["enabled"] else "disabled"))
+
+    def _set_selected_key(self, key):
+        if not key:
+            return
+        self._selected_key = key
+        btn = getattr(self, "_test_btn", None)
+        if btn is not None:
+            btn.set_tooltip_text(f"Test gesture: {key}")
 
     def _on_test_clicked(self, _btn):
         key = self._selected_key or "swipe_4_right"
@@ -103,7 +115,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
             try:
                 config_mod.save_config(self.cfg, path)
                 self.status_label.set_text(f"Profile exported: {path}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 self.status_label.set_text(f"Export failed: {exc}")
         dlg.destroy()
 
@@ -129,7 +141,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
                 self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
                 self._refresh_cells()
                 self.status_label.set_text(f"Profile imported: {path}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 self.status_label.set_text(f"Import failed: {exc}")
         dlg.destroy()
 
@@ -140,7 +152,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
             return Gio.DBusProxy.new_for_bus_sync(
                 Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
                 DBUS_NAME, DBUS_PATH, DBUS_IFACE, None)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
 
     def _dbus_call_bool(self, method):
@@ -150,7 +162,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
         try:
             res = proxy.call_sync(method, None, Gio.DBusCallFlags.NONE, 800, None)
             return bool(res.get_child_value(0).get_boolean())
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     def _dbus_test(self, key):
@@ -161,6 +173,6 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
             params = GLib.Variant("(s)", (key,))
             res = proxy.call_sync("TestGesture", params, Gio.DBusCallFlags.NONE, 1500, None)
             return bool(res.get_child_value(0).get_boolean())
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 

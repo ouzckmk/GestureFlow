@@ -3,7 +3,7 @@
 from gi.repository import Gtk
 
 from ..models import FINGER_COUNTS
-from .common import ACTION_LABELS, _card, _page_title, binding_summary, _service_reason
+from .common import ACTION_LABELS, _card, _page_title, _service_reason, binding_summary
 from .editor import ActionEditor
 
 
@@ -63,6 +63,8 @@ class GesturesMixin:
         if hasattr(self, "finger_stack"):
             name = f"finger{seg}" if isinstance(seg, int) else "corners"
             self.finger_stack.set_visible_child_name(name)
+        first_key = f"swipe_{seg}_left" if isinstance(seg, int) else "cornerdbl_top_left"
+        self._set_selected_key(first_key)
 
     def _on_global_swap(self):
         if getattr(self, "_current_segment", None) == "corners":
@@ -181,7 +183,7 @@ class GesturesMixin:
                     if b.get("gain") not in (None, 1.0):
                         parts.append(f"gain {b['gain']}×")
                     if b.get("repeat_ms"):
-                        parts.append(f"tekrar {b['repeat_ms']} ms")
+                        parts.append(f"repeat {b['repeat_ms']} ms")
                     if b.get("step_mode") == "step":
                         parts.append(f"step {b.get('step_px', 240)}")
                     elif b.get("step_mode") == "once":
@@ -194,6 +196,7 @@ class GesturesMixin:
     def _on_repeat_toggled(self, chip, key):
         if getattr(self, "_refreshing", False):
             return
+        self._set_selected_key(key)
         bindings = dict(self.cfg.get("bindings") or {})
         binding = dict(bindings.get(key) or {})
         if not binding.get("action") or binding.get("action") == "none":
@@ -224,10 +227,11 @@ class GesturesMixin:
         else:
             self.status_label.set_text(
                 f"Saved but not sent to the service ({key}). "
-                f"Neden: {_service_reason()}")
+                f"Reason: {_service_reason()}")
         return reloaded
 
     def _open_editor(self, key, provisional=None):
+        self._set_selected_key(key)
         bindings = self.cfg.get("bindings") or {}
         current = provisional if provisional is not None else \
             dict(bindings.get(key) or {"action": "none"})
@@ -243,11 +247,13 @@ class GesturesMixin:
         return False
 
     def _on_detail_clicked(self, _btn, key):
+        self._set_selected_key(key)
         self._open_editor(key)
 
     def _on_row_combo_changed(self, combo, key):
         if getattr(self, "_refreshing", False):
             return
+        self._set_selected_key(key)
         action = combo.get_active_id() or "none"
         bindings = self.cfg.get("bindings") or {}
         existing = dict(bindings.get(key) or {})

@@ -40,6 +40,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
+      - name: Ruff check
+        run: |
+          pip install ruff
+          ruff check gestureflow tests
       - name: Compile all sources
         run: python3 -m compileall -q gestureflow tests
       - name: GUI/config unit tests

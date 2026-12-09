@@ -37,7 +37,6 @@ pub struct Shared {
     device_name: Mutex<Option<String>>,
     started: Instant,
     recognized: AtomicU64,
-    loop_dispatched: AtomicU64,
     frames: AtomicU64,
     io_calls: AtomicU64,
     busy: AtomicBool,
@@ -52,8 +51,7 @@ impl Shared {
         let cfg = self.cfg.read().unwrap();
         let dev_path = self.device_path.lock().unwrap().clone();
         let dev_name = self.device_name.lock().unwrap().clone();
-        let dispatched = self.loop_dispatched.load(Ordering::Relaxed)
-            + self.executor.dispatched.load(Ordering::Relaxed);
+        let dispatched = self.executor.dispatched.load(Ordering::Relaxed);
         let last_ms = self.executor.last_us.load(Ordering::Relaxed) as f64 / 1000.0;
         let max_ms = self.executor.max_us.load(Ordering::Relaxed) as f64 / 1000.0;
         serde_json::json!({
@@ -267,7 +265,6 @@ impl<'a> LoopCtx<'a> {
         }
         let t0 = Instant::now();
         if self.cmd_tx.blocking_send((binding, gev.clone())).is_ok() {
-            self.shared.loop_dispatched.fetch_add(1, Ordering::Relaxed);
             let _ = t0;
         }
     }
@@ -764,7 +761,6 @@ impl DaemonApi {
                 resolve_binding(&cfg, ev)
             };
             if let Some(b) = binding {
-                self.shared.loop_dispatched.fetch_add(1, Ordering::Relaxed);
                 self.shared.executor.dispatch(&b, ev).await;
             }
         }
@@ -865,7 +861,6 @@ async fn main() {
         device_name: Mutex::new(None),
         started: Instant::now(),
         recognized: AtomicU64::new(0),
-        loop_dispatched: AtomicU64::new(0),
         frames: AtomicU64::new(0),
         io_calls: AtomicU64::new(0),
         busy: AtomicBool::new(false),

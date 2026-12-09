@@ -8,7 +8,6 @@ Type=simple
 ExecStart=/usr/bin/gestureflow-daemon
 Restart=on-failure
 RestartSec=2
-Nice=-5
 CPUWeight=10
 
 [Install]

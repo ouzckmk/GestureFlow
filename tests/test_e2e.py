@@ -16,16 +16,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import gi
+
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio
+
+from synth_touchpad import Synth, make_device
 
 from gestureflow import config as config_mod
-from synth_touchpad import Synth, make_device
 
 
 def volume_pct():
     out = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
-                         capture_output=True, text=True).stdout
+                         check=False, capture_output=True, text=True).stdout
     for tok in out.replace("/", " ").split():
         if tok.endswith("%"):
             return int(tok.rstrip("%"))
@@ -37,7 +38,7 @@ def brightness():
          "--object-path", "/com/system76/CosmicSettingsDaemon",
          "--method", "org.freedesktop.DBus.Properties.Get",
          "com.system76.CosmicSettingsDaemon", "DisplayBrightness"],
-        capture_output=True, text=True).stdout
+        check=False, capture_output=True, text=True).stdout
     digits = "".join(c for c in out if c.isdigit())
     return int(digits) if digits else -1
 
@@ -47,7 +48,7 @@ def set_brightness(v):
          "--object-path", "/com/system76/CosmicSettingsDaemon",
          "--method", "org.freedesktop.DBus.Properties.Set",
          "com.system76.CosmicSettingsDaemon", "DisplayBrightness", f"<int32 {v}>"],
-        capture_output=True, text=True)
+        check=False, capture_output=True, text=True)
 
 def main():
     tmp = tempfile.mkdtemp(prefix="gestureflow-e2e-")
@@ -114,7 +115,6 @@ def main():
         except subprocess.TimeoutExpired:
             daemon.kill()
             out, _ = daemon.communicate(timeout=5)
-        synth_dev = None
         print("--- daemon log (tail) ---")
         print("\n".join(out.splitlines()[-25:]))
 

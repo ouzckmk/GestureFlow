@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 
-from .models import all_gesture_keys, parse_gesture_key, ACTION_TYPES
+from .models import ACTION_TYPES, parse_gesture_key
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "gestureflow")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -21,8 +21,6 @@ DEFAULT_RECOGNIZER = {
     "settle_ms": 0,              # extra debounce after a gesture ends (0 = fastest)
     "gesture_timeout_ms": 3000,
     "min_pressure": 0,           # 0 = ignore pressure axis (ELAN has none)
-    "edge_px": 24,               # ignore fingers starting this close to the border
-    "exact_finger_count": True,  # binding lookup is per finger count anyway
     "corner_frac": 0.16,         # corner zone size as fraction of pad w/h
     "corner_double_ms": 350,     # max gap between the two corner taps
     "device_width": 3831,        # raw X max (reference: 3831 @ 32 units/mm)

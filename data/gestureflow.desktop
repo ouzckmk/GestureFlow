@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=GestureFlow — Touchpad Gestures
-Comment=Configure Pop!_OS/COSMIC touchpad gestures
+Comment=Configure Linux touchpad gestures
 Exec=__GUI_BIN__
 Icon=gestureflow
 Terminal=false

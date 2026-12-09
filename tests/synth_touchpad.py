@@ -5,7 +5,8 @@ emits scripted gestures, so the daemon can be tested without physical fingers.
 """
 import time
 
-from evdev import AbsInfo, UInput, ecodes as e
+from evdev import AbsInfo, UInput
+from evdev import ecodes as e
 
 NAME = "GestureFlowSynthTouchpad"
 X_MAX, Y_MAX = 3831, 2424

@@ -421,3 +421,99 @@ impl Config {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_gesture_key_valid() {
+        assert_eq!(
+            parse_gesture_key("swipe_3_left"),
+            Some(("swipe".into(), 3, Some("left".into())))
+        );
+        assert_eq!(
+            parse_gesture_key("pinch_4_out"),
+            Some(("pinch".into(), 4, Some("out".into())))
+        );
+        assert_eq!(parse_gesture_key("tap_2"), Some(("tap".into(), 2, None)));
+        assert_eq!(
+            parse_gesture_key("corner_5_top_right"),
+            Some(("corner".into(), 5, Some("top_right".into())))
+        );
+        assert_eq!(
+            parse_gesture_key("cornerdbl_bottom_left"),
+            Some(("cornerdbl".into(), 0, Some("bottom_left".into())))
+        );
+    }
+
+    #[test]
+    fn parse_gesture_key_invalid() {
+        assert_eq!(parse_gesture_key(""), None);
+        assert_eq!(parse_gesture_key("swipe_1_left"), None);
+        assert_eq!(parse_gesture_key("swipe_6_left"), None);
+        assert_eq!(parse_gesture_key("swipe_3_sideways"), None);
+        assert_eq!(parse_gesture_key("pinch_3_left"), None);
+        assert_eq!(parse_gesture_key("tap_2_extra"), None);
+        assert_eq!(parse_gesture_key("cornerdbl_middle"), None);
+    }
+
+    #[test]
+    fn merge_config_non_object_defaults() {
+        for raw in [
+            serde_json::Value::Null,
+            serde_json::json!("x"),
+            serde_json::json!([1]),
+        ] {
+            let cfg = merge_config(&raw);
+            assert!(cfg.enabled);
+            assert_eq!(
+                cfg.bindings.get("tap_2").map(|b| b.action.as_str()),
+                Some("media_play_pause")
+            );
+        }
+    }
+
+    #[test]
+    fn merge_config_validates_and_clamps() {
+        let cfg = merge_config(&serde_json::json!({
+            "enabled": false,
+            "desktop_preset": "gnome",
+            "preset": "bogus",
+            "recognizer": {
+                "swipe_start_px": 42,
+                "tap_max_ms": "fast",
+                "edge_px": 24,
+                "exact_finger_count": true,
+                "pinch_step_ratio": 0.02
+            },
+            "bindings": {
+                "tap_2": {"action": "command", "command": "/bin/true"},
+                "bogus_key": {"action": "mute"},
+                "tap_3": {"action": "not_an_action"},
+                "swipe_3_left": {
+                    "action": "workspace_goto",
+                    "workspace": 99,
+                    "step_px": 5000,
+                    "gain": 99.0,
+                    "repeat_ms": -1
+                }
+            }
+        }));
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.desktop_preset, "gnome");
+        assert_eq!(cfg.preset, "normal");
+        assert_eq!(cfg.recognizer.swipe_start_px, 42.0);
+        assert_eq!(cfg.recognizer.tap_max_ms, RecCfg::default().tap_max_ms);
+        let tap2 = cfg.bindings.get("tap_2").expect("tap_2 kept");
+        assert_eq!(tap2.action, "command");
+        assert_eq!(tap2.command.as_deref(), Some("/bin/true"));
+        assert!(!cfg.bindings.contains_key("bogus_key"));
+        assert!(!cfg.bindings.contains_key("tap_3"));
+        let goto = cfg.bindings.get("swipe_3_left").expect("goto kept");
+        assert_eq!(goto.workspace, Some(9));
+        assert_eq!(goto.step_px, Some(1000));
+        assert_eq!(goto.gain, Some(5.0));
+        assert_eq!(goto.repeat_ms, None);
+    }
+}

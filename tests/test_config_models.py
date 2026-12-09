@@ -12,6 +12,7 @@ from gestureflow.models import (
     SHORTCUT_KEY_NAMES,
     all_gesture_keys,
     parse_gesture_key,
+    split_shortcut,
 )
 
 
@@ -42,6 +43,15 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("unknown_key", cfg["recognizer"])
         self.assertEqual(cfg["recognizer"]["pinch_step_ratio"],
                          config_mod.DEFAULT_RECOGNIZER["pinch_step_ratio"])
+
+    def test_merge_config_ignores_removed_dead_recognizer_fields(self):
+        cfg = config_mod.merge_config({
+            "recognizer": {"edge_px": 99, "exact_finger_count": False}
+        })
+        self.assertNotIn("edge_px", cfg["recognizer"])
+        self.assertNotIn("exact_finger_count", cfg["recognizer"])
+        self.assertNotIn("edge_px", config_mod.DEFAULT_RECOGNIZER)
+        self.assertNotIn("exact_finger_count", config_mod.DEFAULT_RECOGNIZER)
 
     def test_merge_config_validates_bindings(self):
         cfg = config_mod.merge_config({
@@ -105,9 +115,24 @@ class ModelsTest(unittest.TestCase):
 
     def test_shortcut_key_names_cover_rust_daemon_names(self):
         for name in ("super", "ctrl", "alt", "shift", "t", "7", "f12",
-                     "xf86audioplay", "=", "pageup"):
+                     "xf86audioplay", "=", "pageup", "+", "-", "plus",
+                     "minus", "equal"):
             self.assertIn(name, SHORTCUT_KEY_NAMES)
         self.assertNotIn("boguskey", SHORTCUT_KEY_NAMES)
+
+    def test_split_shortcut_preserves_plus_minus_keys(self):
+        self.assertEqual(split_shortcut("Super+T"), ["Super", "T"])
+        self.assertEqual(split_shortcut("Ctrl+Shift+Left"),
+                         ["Ctrl", "Shift", "Left"])
+        self.assertEqual(split_shortcut("Ctrl+minus"), ["Ctrl", "minus"])
+        self.assertEqual(split_shortcut("Ctrl+plus"), ["Ctrl", "plus"])
+        self.assertEqual(split_shortcut("Ctrl+-"), ["Ctrl", "-"])
+        self.assertEqual(split_shortcut("Ctrl++"), ["Ctrl", "+"])
+        self.assertEqual(split_shortcut("Ctrl+="), ["Ctrl", "="])
+        self.assertEqual(split_shortcut("Ctrl-A"), ["Ctrl", "A"])
+        self.assertEqual(split_shortcut("-"), ["-"])
+        self.assertEqual(split_shortcut("+"), ["+"])
+        self.assertEqual(split_shortcut(""), [])
 
     def test_action_types_include_gui_actions(self):
         for action in ("none", "volume_up", "workspace_goto", "shortcut",

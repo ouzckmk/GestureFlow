@@ -2,7 +2,7 @@
 
 import json
 
-from gi.repository import Gtk
+from gi.repository import Gio, Gtk
 
 from .common import _card, _page_title, _service_reason
 
@@ -14,7 +14,7 @@ class ServiceMixin:
         page.set_margin_top(14); page.set_margin_bottom(14)
         page.pack_start(_page_title(
             "Service Status",
-            "Arka plan servisi: systemctl --user status gestureflow • "
+            "Background service: systemctl --user status gestureflow • "
             "logs: journalctl --user -u gestureflow -f"), False, False, 0)
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.service_label = Gtk.Label(label="Querying service status…", xalign=0)
@@ -43,11 +43,11 @@ class ServiceMixin:
                     f"Last action latency: {data.get('last_dispatch_ms')} ms (max {data.get('max_dispatch_ms')} ms)\n"
                     f"Assigned gestures: {data.get('bindings')}"
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
             else:
                 if not data.get("device_path"):
-                    text += ("\nNeden: touchpad not found — connect the device if needed; "
+                    text += ("\nReason: touchpad not found — connect the device if needed; "
                              "if the problem persists, check your touchpad's "
                              "'input' group membership (groups command).")
         if text.startswith("Service is not running"):
