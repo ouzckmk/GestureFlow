@@ -19,6 +19,13 @@
 ![Gestures tab](docs/assets/settings-gestures.png)
 
 <details>
+<summary>Watch 10-second demo</summary>
+
+![10-second demo: switching finger tabs, testing a gesture, then Detection and Service tabs](docs/assets/demo.webp)
+
+</details>
+
+<details>
 <summary>More screenshots</summary>
 
 ![Detection Mode tab](docs/assets/settings-detection.png)
