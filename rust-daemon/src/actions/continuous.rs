@@ -354,7 +354,7 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                         let raw = (pct / 100.0 * kde_max as f64)
                             .round()
                             .clamp(0.0, kde_max as f64) as i32;
-                        if p.call_method("setBrightnessSilent", &(raw,)).await.is_ok() {
+                        if p.call_method("setBrightness", &(raw,)).await.is_ok() {
                             written = true;
                             kde_disabled_until = None;
                         } else {

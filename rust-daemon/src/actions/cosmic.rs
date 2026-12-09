@@ -62,9 +62,7 @@ impl Executor {
         }
         let delta = (max / 20).max(1);
         let target = if up { cur + delta } else { cur - delta }.clamp(0, max);
-        p.call_method("setBrightnessSilent", &(target,))
-            .await
-            .is_ok()
+        p.call_method("setBrightness", &(target,)).await.is_ok()
     }
     pub(super) async fn gnome_step(&self, up: bool) -> bool {
         let Some(p) = self.gnome_proxy().await else {

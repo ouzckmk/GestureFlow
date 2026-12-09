@@ -4,7 +4,6 @@ import grp
 import json
 import os
 import pwd
-import subprocess
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -156,17 +155,16 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         kind = getattr(self, "_banner_action", "copy-input")
         if kind == "copy-input":
             user = os.environ.get("USER") or str(os.getuid())
-            self.get_clipboard().set_text(f"sudo usermod -aG input {user}")
+            self.get_clipboard().set(f"sudo usermod -aG input {user}")
             self._toast("Command copied")
         elif kind == "copy-udev":
-            self.get_clipboard().set_text(
+            self.get_clipboard().set(
                 "sudo udevadm control --reload-rules && sudo udevadm trigger")
             self._toast("Command copied")
         elif kind == "start-service":
-            subprocess.Popen(
+            Gio.Subprocess.new(
                 ["systemctl", "--user", "enable", "--now", "gestureflow"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                Gio.SubprocessFlags.NONE,
             )
             self._toast("Starting service…")
 

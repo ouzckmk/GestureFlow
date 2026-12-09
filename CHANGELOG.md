@@ -5,6 +5,38 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+### Added
+
+- First-run setup/health banner: warns about missing `input` group
+  membership (with copyable fix command), non-writable `/dev/uinput`,
+  or a stopped service (with a one-click async Start Service button).
+- **Exclusive Touchpad Grab** toggle in the Detection tab: turn it off
+  for passive mode; the daemon now restarts its device session live on
+  reload when the grab setting changes, no service restart required.
+- Live **Last Gesture** readout: the daemon tracks the most recent
+  dispatched gesture (`last_gesture` in D-Bus `GetStatus`) and the
+  Service tab shows it human-readable (e.g. “4F Swipe Right → Volume
+  Up”) for live gesture testing.
+- Native GNOME and KDE Plasma D-Bus brightness backends
+  (`org.gnome.SettingsDaemon.Power.Screen` and
+  `org.kde.Solid.PowerManagement.Actions.BrightnessControl`) ahead of
+  the `brightnessctl`/sysfs fallbacks, each with its own proxy
+  caching and 30 s backoff.
+
+### Changed
+
+- Safer default for `tap_2`: now unbound (`none`) so 2-finger taps do
+  not conflict with desktop right-click out of the box; existing user
+  configs keep their saved `tap_2` binding unchanged.
+
+### Fixed
+
+- GTK4 clipboard call (`Gdk.Clipboard.set`), clean async service start
+  via `Gio.Subprocess`, and KDE brightness now uses `setBrightness`
+  so Plasma shows its native OSD.
+
 ## [1.3.0] - 2026-12-09
 
 ### Added

@@ -64,6 +64,9 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("Copy Command", window_src)
         self.assertIn("Start Service", window_src)
         self.assertIn("usermod -aG input", window_src)
+        self.assertIn("get_clipboard().set(", window_src)
+        self.assertNotIn(".set_text(", window_src)
+        self.assertIn("Gio.Subprocess.new", window_src)
 
         settings_src = self._read("gestureflow/gui/tabs_settings.py")
         self.assertIn("Exclusive Touchpad Grab", settings_src)
