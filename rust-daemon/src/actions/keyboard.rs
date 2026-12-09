@@ -142,14 +142,26 @@ fn split_shortcut_tokens(text: &str) -> Vec<String> {
     // Mirrors gestureflow.models.split_shortcut: '+' (and '-' for hyphen-
     // separated combos) delimit tokens, except a trailing '+' after a '+'
     // delimiter or a trailing '-' after a '+'/'-' delimiter is the '+'/'-'
-    // key itself, keeping Ctrl+-, Ctrl++ and Ctrl-A intact.
+    // key itself, keeping Ctrl+-, Ctrl++, "Ctrl + -", "Ctrl + +" and Ctrl-A
+    // intact. Whitespace around delimiters is ignored for that check.
+    fn prev_non_ws(chars: &[char], i: usize) -> Option<char> {
+        let mut j = i;
+        while j > 0 {
+            j -= 1;
+            if !chars[j].is_whitespace() {
+                return Some(chars[j]);
+            }
+        }
+        None
+    }
+    let text = text.trim();
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
     for (i, &ch) in chars.iter().enumerate() {
         let is_last = i + 1 == chars.len();
         if ch == '+' {
-            let is_plus_key = is_last && (i == 0 || chars[i - 1] == '+');
+            let is_plus_key = is_last && (i == 0 || prev_non_ws(&chars, i) == Some('+'));
             if !current.trim().is_empty() {
                 tokens.push(current.trim().to_string());
             }
@@ -158,7 +170,8 @@ fn split_shortcut_tokens(text: &str) -> Vec<String> {
                 tokens.push("+".to_string());
             }
         } else if ch == '-' {
-            let is_minus_key = is_last && (i == 0 || chars[i - 1] == '+' || chars[i - 1] == '-');
+            let is_minus_key =
+                is_last && (i == 0 || matches!(prev_non_ws(&chars, i), Some('+' | '-')));
             if !current.trim().is_empty() {
                 tokens.push(current.trim().to_string());
             }
@@ -348,6 +361,22 @@ mod tests {
         assert_eq!(parse_shortcut("-"), Some(vec![Key::KEY_MINUS]));
         assert_eq!(parse_shortcut("+"), Some(vec![Key::KEY_EQUAL]));
         assert_eq!(parse_shortcut("="), Some(vec![Key::KEY_EQUAL]));
+    }
+
+    #[test]
+    fn parse_shortcut_spaced() {
+        assert_eq!(
+            parse_shortcut("Ctrl + -"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_MINUS])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl + +"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_EQUAL])
+        );
+        assert_eq!(
+            parse_shortcut("Ctrl + Shift + Left"),
+            Some(vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTSHIFT, Key::KEY_LEFT])
+        );
     }
 
     #[test]

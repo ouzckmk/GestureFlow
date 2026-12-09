@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="data/gestureflow.svg" alt="GestureFlow logo" width="72">
+</p>
+
 # GestureFlow
 
 [![CI](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml)
@@ -15,6 +19,8 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 ![Gestures tab](docs/assets/settings-gestures.png)
 
 ![Detection Mode tab](docs/assets/settings-detection.png)
+
+![Service Status tab](docs/assets/settings-service.png)
 
 ![Switching finger counts and corners](docs/assets/demo.gif)
 
@@ -101,7 +107,7 @@ gestures then apply too.
 
 ## Compatibility & Status
 
-`v1.2.0` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
+`v1.2.1` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
 only. Other distros, desktop environments (GNOME/KDE presets are
 provided but less tested) and touchpad models (Synaptics, Alps, Apple
 Magic Trackpad, ...) are expected to mostly work, but may have rough

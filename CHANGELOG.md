@@ -5,6 +5,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-09
+
+### Fixed
+
+- GUI `NameError` fixes from the modular refactor: `Gio` import in the
+  Service Status tab, `os` import in the action editor validation, and
+  `_service_reason` import in the Detection Mode tab.
+- Non-COSMIC brightness fallback chain completed: COSMIC D-Bus →
+  `brightnessctl` → sysfs for both reading and writing, with a 30 s
+  backoff so non-COSMIC desktops skip repeated failing D-Bus lookups.
+- Mono audio sink volume parsing (`mono:` channel, Bluetooth HFP/HSP).
+- Cross-device corner normalization using actual touchpad dimensions,
+  and the bogus 1-finger `tap_1` event on pending-corner timeout.
+- Shortcut capture retains `Shift` in multi-modifier combos and writes
+  `plus`/`minus` words; shortcut tokenization (Rust and GUI) now handles
+  trailing `+`/`-` keys including spaced forms like `Ctrl + -`.
+- “Test selected gesture” button now tests the currently selected
+  gesture (row interactions and finger/corner segments update it, with
+  a tooltip showing the key), enable/disable reloads the daemon
+  immediately, and the double-counted `dispatched` status counter is
+  fixed.
+- Leftover Turkish UI strings translated to English; distro-agnostic
+  systemd/desktop descriptions and removal of ineffective `Nice=-5`.
+
+### Changed
+
+- CI now runs `ruff check` on the Python GUI/tests with zero warnings.
+- Arch `PKGBUILD` bumped for the v1.2.1 source tarball; dead
+  `edge_px`/`exact_finger_count` config fields removed from defaults
+  (still safely ignored in existing user configs).
+
 ## [1.2.0] - 2026-12-08
 
 ### Added

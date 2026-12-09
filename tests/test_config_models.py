@@ -130,6 +130,10 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(split_shortcut("Ctrl++"), ["Ctrl", "+"])
         self.assertEqual(split_shortcut("Ctrl+="), ["Ctrl", "="])
         self.assertEqual(split_shortcut("Ctrl-A"), ["Ctrl", "A"])
+        self.assertEqual(split_shortcut("Ctrl + -"), ["Ctrl", "-"])
+        self.assertEqual(split_shortcut("Ctrl + +"), ["Ctrl", "+"])
+        self.assertEqual(split_shortcut("Ctrl + Shift + Left"),
+                         ["Ctrl", "Shift", "Left"])
         self.assertEqual(split_shortcut("-"), ["-"])
         self.assertEqual(split_shortcut("+"), ["+"])
         self.assertEqual(split_shortcut(""), [])

@@ -95,16 +95,26 @@ def split_shortcut(text):
     ``+`` (and ``-`` for hyphen-separated combos such as ``Ctrl-A``) act as
     delimiters, except that a trailing ``+`` after a ``+`` delimiter or a
     trailing ``-`` after a ``+``/``-`` delimiter is the ``+``/``-`` key
-    itself. This keeps ``Ctrl+-``, ``Ctrl++``, ``Ctrl+minus`` and
-    ``Ctrl+plus`` intact instead of destroying the final key. The Rust
-    daemon's ``parse_shortcut`` implements the same tokenization.
+    itself. This keeps ``Ctrl+-``, ``Ctrl++``, ``Ctrl+minus``,
+    ``Ctrl+plus``, ``"Ctrl + -"`` and ``"Ctrl + +"`` intact instead of
+    destroying the final key (whitespace around delimiters is ignored
+    for the trailing-key check). The Rust daemon's ``parse_shortcut``
+    implements the same tokenization.
     """
+    text = text.strip()
     tokens = []
     current = ""
     length = len(text)
+
+    def prev_non_ws(i):
+        j = i - 1
+        while j >= 0 and text[j].isspace():
+            j -= 1
+        return text[j] if j >= 0 else ""
+
     for i, ch in enumerate(text):
         if ch == "+":
-            is_plus_key = i == length - 1 and (i == 0 or text[i - 1] == "+")
+            is_plus_key = i == length - 1 and (i == 0 or prev_non_ws(i) == "+")
             if is_plus_key:
                 if current.strip():
                     tokens.append(current.strip())
@@ -115,7 +125,7 @@ def split_shortcut(text):
                     tokens.append(current.strip())
                 current = ""
         elif ch == "-":
-            is_minus_key = i == length - 1 and (i == 0 or text[i - 1] in "+-")
+            is_minus_key = i == length - 1 and (i == 0 or prev_non_ws(i) in "+-")
             if is_minus_key:
                 if current.strip():
                     tokens.append(current.strip())

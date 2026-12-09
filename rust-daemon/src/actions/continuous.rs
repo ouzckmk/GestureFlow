@@ -254,34 +254,50 @@ pub(super) fn spawn_volume_worker(q: Arc<LatestQueue<i64>>) {
     });
 }
 
+fn cosmic_disabled(until: Option<Instant>, now: Instant) -> bool {
+    until.map(|t| now < t).unwrap_or(false)
+}
+
 pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zbus::Connection>) {
     tokio::spawn(async move {
         let mut proxy = None;
         let mut bri_max: i32 = 65535;
+        // After a COSMIC proxy/call failure (typical on GNOME/KDE), skip
+        // D-Bus for a cooldown instead of paying a failing round-trip on
+        // every brightness frame; fallbacks below run immediately anyway.
+        let mut cosmic_disabled_until: Option<Instant> = None;
         loop {
             let pct = q.take().await;
             let mut written = false;
             if let Some(c) = conn2.clone() {
-                if proxy.is_none() {
-                    proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
-                        .await
-                        .ok();
-                    if let Some(p) = &proxy {
-                        if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
-                            if v > 0 {
-                                bri_max = v;
+                if !cosmic_disabled(cosmic_disabled_until, Instant::now()) {
+                    if proxy.is_none() {
+                        proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+                            .await
+                            .ok();
+                        if proxy.is_none() {
+                            cosmic_disabled_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        } else if let Some(p) = &proxy {
+                            if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
+                                if v > 0 {
+                                    bri_max = v;
+                                }
                             }
                         }
                     }
-                }
-                if let Some(p) = &proxy {
-                    let raw = (pct / 100.0 * bri_max as f64)
-                        .round()
-                        .clamp(0.0, bri_max as f64) as i32;
-                    if p.set_property("DisplayBrightness", raw).await.is_ok() {
-                        written = true;
-                    } else {
-                        proxy = None;
+                    if let Some(p) = &proxy {
+                        let raw = (pct / 100.0 * bri_max as f64)
+                            .round()
+                            .clamp(0.0, bri_max as f64) as i32;
+                        if p.set_property("DisplayBrightness", raw).await.is_ok() {
+                            written = true;
+                            cosmic_disabled_until = None;
+                        } else {
+                            proxy = None;
+                            cosmic_disabled_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        }
                     }
                 }
             }
@@ -294,7 +310,8 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
 
 #[cfg(test)]
 mod tests {
-    use super::rubber_clamp;
+    use super::{cosmic_disabled, rubber_clamp};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn rubber_clamp_boundaries() {
@@ -315,5 +332,19 @@ mod tests {
             far_below < below && far_below > -6.0,
             "far_below={far_below}"
         );
+    }
+
+    #[test]
+    fn cosmic_backoff_window() {
+        let now = Instant::now();
+        assert!(!cosmic_disabled(None, now));
+        assert!(cosmic_disabled(
+            Some(now + Duration::from_secs(30)),
+            now + Duration::from_secs(29)
+        ));
+        assert!(!cosmic_disabled(
+            Some(now + Duration::from_secs(30)),
+            now + Duration::from_secs(31)
+        ));
     }
 }
