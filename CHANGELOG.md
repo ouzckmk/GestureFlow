@@ -5,6 +5,39 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
+### Added
+
+- GUI modernized to a compact, fixed-size (640×580) GTK4 + Libadwaita
+  (`Adw 1`) design with zero custom CSS: `Adw.ViewSwitcher` header with
+  Gestures/Detection/Service tabs, toast notifications instead of a
+  status bar, per-gesture test buttons, and refreshed screenshots.
+
+### Changed
+
+- Header bar polish: the “Enabled” label next to the master switch was
+  removed (tooltip: “Enable or disable gestures”) so the centered view
+  switcher has more room.
+- Packaging dependencies updated to GTK4/Libadwaita across `.deb`,
+  `.rpm` (nfpm) and Arch `PKGBUILD`.
+
+### Fixed
+
+- Import/Export Profile dialogs use GTK4 `Gtk.ResponseType.ACCEPT` and
+  `GFile.get_path()`, and hold a reference to the native file dialog so
+  it cannot be garbage-collected prematurely.
+- Shortcut Capture window holds a reference against premature GC, and
+  its prompt now lives centered in the window body under a short
+  “Capture Shortcut” header title.
+- Single-instance activation reuses the existing window
+  (`active_window`) instead of creating a new one on every activate.
+- Removed deprecated `Widget.show()` call in the GTK4 app picker.
+- Includes the v1.2.1 fixes: GUI `NameError` imports, non-COSMIC
+  `brightnessctl`/sysfs fallback with backoff, mono audio parsing,
+  cross-device corner normalization and `tap_1` fix, shortcut parsing,
+  `dispatched` counter, English localization cleanup, and CI `ruff`.
+
 ## [1.2.1] - 2026-12-09
 
 ### Fixed

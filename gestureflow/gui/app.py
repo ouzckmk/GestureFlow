@@ -7,7 +7,9 @@ from .window import MainWindow
 
 class _GestureFlowApp(Adw.Application):
     def do_activate(self):
-        win = MainWindow(application=self)
+        win = self.props.active_window
+        if win is None:
+            win = MainWindow(application=self)
         win.present()
 
 

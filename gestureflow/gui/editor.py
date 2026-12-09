@@ -41,6 +41,7 @@ class ActionEditor(Adw.Window):
             resizable=False,
         )
         self._accepted = False
+        self._capture_window = None
         self._action_ids = list(ACTION_LABELS)
         self._mode_ids = list(self.MODES)
         current = current or {"action": "none"}
@@ -348,24 +349,47 @@ class ActionEditor(Adw.Window):
 
     def _capture(self, _btn):
         dlg = Adw.Window(
-            title="Press a key combination",
+            title="Capture Shortcut",
             transient_for=self,
             modal=True,
             default_width=360,
             default_height=160,
             resizable=False,
         )
+        self._capture_window = dlg
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        header.set_title_widget(Gtk.Label(label="Press a key combination\n(e.g. Super+T)"))
+        header.set_title_widget(Gtk.Label(label="Capture Shortcut"))
         toolbar.add_top_bar(header)
+        prompt = Gtk.Label(
+            label="Press a key combination\n(e.g. Super+T)",
+            justify=Gtk.Justification.CENTER,
+            xalign=0.5,
+        )
+        prompt.set_halign(Gtk.Align.CENTER)
+        prompt.set_valign(Gtk.Align.CENTER)
+        prompt.set_margin_start(24)
+        prompt.set_margin_end(24)
+        prompt.set_margin_top(24)
+        prompt.set_margin_bottom(24)
+        toolbar.set_content(prompt)
         dlg.set_content(toolbar)
+
+        def close_capture():
+            self._capture_window = None
+            dlg.close()
+
+        def on_close_request(*_args):
+            self._capture_window = None
+            return False
+
+        dlg.connect("close-request", on_close_request)
 
         controller = Gtk.EventControllerKey()
 
         def on_key(_controller, keyval, _keycode, state):
             if keyval == Gdk.KEY_Escape:
-                dlg.close()
+                close_capture()
                 return True
             mods = []
             mask = state & (
@@ -394,7 +418,7 @@ class ActionEditor(Adw.Window):
                     key_name = key_name[3]
                 combo = "+".join(mods + [key_name]) if mods else key_name
                 self.sc_entry.set_text(combo)
-                dlg.close()
+                close_capture()
                 return True
             return False
 
@@ -446,7 +470,6 @@ class ActionEditor(Adw.Window):
             row.set_child(h)
             lst.append(row)
             self._picker_displayed.append((app_id, name))
-        lst.show()
 
     def _build_app_picker(self):
         dlg = Adw.Window(

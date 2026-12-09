@@ -36,6 +36,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._refreshing = False
         self._preset_refreshing = False
         self._desktop_refreshing = False
+        self._file_dialog = None
 
         self.view_stack = Adw.ViewStack()
         self.toast_overlay = Adw.ToastOverlay()
@@ -52,12 +53,9 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
         self.enabled_switch = Gtk.Switch()
         self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
-        self.enabled_switch.set_tooltip_text("Enable / disable daemon")
+        self.enabled_switch.set_tooltip_text("Enable or disable gestures")
         self.enabled_switch.connect("notify::active", self._on_enabled_toggled)
-        hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        hb.append(Gtk.Label(label="Enabled"))
-        hb.append(self.enabled_switch)
-        header.pack_end(hb)
+        header.pack_end(self.enabled_switch)
 
         menu = Gio.Menu()
         menu.append("Reload Service", "win.reload")
@@ -139,18 +137,20 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         )
         dlg.set_transient_for(self)
         dlg.set_current_name("gestureflow-profile.json")
-        dlg.set_do_overwrite_confirmation(True)
 
         def on_response(dialog, response):
-            if response == Gtk.ResponseType.OK:
-                path = dialog.get_filename()
+            if response == Gtk.ResponseType.ACCEPT:
+                gfile = dialog.get_file()
+                path = gfile.get_path() if gfile else None
                 try:
                     config_mod.save_config(self.cfg, path)
                     self._toast(f"Profile exported: {path}")
                 except Exception as exc:  # noqa: BLE001
                     self._toast(f"Export failed: {exc}")
             dialog.destroy()
+            self._file_dialog = None
 
+        self._file_dialog = dlg
         dlg.connect("response", on_response)
         dlg.show()
 
@@ -168,8 +168,9 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         dlg.add_filter(filt)
 
         def on_response(dialog, response):
-            if response == Gtk.ResponseType.OK:
-                path = dialog.get_filename()
+            if response == Gtk.ResponseType.ACCEPT:
+                gfile = dialog.get_file()
+                path = gfile.get_path() if gfile else None
                 try:
                     with open(path, encoding="utf-8") as f:
                         raw = json.load(f)
@@ -191,7 +192,9 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 except Exception as exc:  # noqa: BLE001
                     self._toast(f"Import failed: {exc}")
             dialog.destroy()
+            self._file_dialog = None
 
+        self._file_dialog = dlg
         dlg.connect("response", on_response)
         dlg.show()
 

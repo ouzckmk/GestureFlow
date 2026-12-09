@@ -15,6 +15,47 @@ except Exception:  # noqa: BLE001
     Gtk = None
 
 
+class Gtk4SourceRegressionTest(unittest.TestCase):
+    """Source-level GTK4 regression tests (no display server required)."""
+
+    def _read(self, relpath):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, relpath), encoding="utf-8") as f:
+            return f.read()
+
+    def test_file_chooser_uses_accept_and_gfile_with_held_reference(self):
+        src = self._read("gestureflow/gui/window.py")
+        self.assertIn("Gtk.ResponseType.ACCEPT", src)
+        self.assertIn("dialog.get_file()", src)
+        self.assertIn("gfile.get_path() if gfile else None", src)
+        self.assertIn("self._file_dialog = dlg", src)
+        self.assertIn("self._file_dialog = None", src)
+        self.assertNotIn("Gtk.ResponseType.OK", src)
+        self.assertNotIn("get_filename", src)
+
+    def test_single_instance_activation_reuses_window(self):
+        src = self._read("gestureflow/gui/app.py")
+        self.assertIn("self.props.active_window", src)
+
+    def test_capture_window_held_and_prompt_in_content(self):
+        src = self._read("gestureflow/gui/editor.py")
+        self.assertIn("self._capture_window = dlg", src)
+        self.assertIn("self._capture_window = None", src)
+        self.assertIn("Capture Shortcut", src)
+        self.assertIn("toolbar.set_content(prompt)", src)
+        self.assertNotIn("lst.show()", src)
+
+    def test_header_bar_has_no_enabled_label_and_no_custom_css(self):
+        window_src = self._read("gestureflow/gui/window.py")
+        self.assertNotIn('label="Enabled"', window_src)
+        self.assertIn('set_tooltip_text("Enable or disable gestures")', window_src)
+        gui_dir = os.path.join(os.path.dirname(__file__), "..", "gestureflow", "gui")
+        for name in os.listdir(gui_dir):
+            if name.endswith(".py"):
+                with open(os.path.join(gui_dir, name), encoding="utf-8") as f:
+                    self.assertNotIn("CssProvider", f.read(), name)
+
+
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
     def test_gui_modules_import_without_legacy_daemon(self):
