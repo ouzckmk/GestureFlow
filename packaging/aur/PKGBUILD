@@ -10,7 +10,7 @@ depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'libpulse')
 optdepends=('brightnessctl: fallback brightness control outside COSMIC')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1d90fdc3d3e3d7513c0c0cdee446ccb4f342a8abe97d1eb667a030af0b04d9a7')
+sha256sums=('943e955cac185ffb2ec94e154f6134d85946dbf4026f18c5f0b3d3737183a1a9')
 install=gestureflow.install
 
 build() {
