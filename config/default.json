@@ -94,7 +94,7 @@
       "action": "mute"
     },
     "tap_2": {
-      "action": "media_play_pause"
+      "action": "none"
     },
     "cornerdbl_top_left": {
       "action": "window_close"

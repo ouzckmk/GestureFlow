@@ -61,7 +61,7 @@ DEFAULT_BINDINGS = {
     "tap_3": _b("workspace_overview"),
     "tap_4": _b("app_launcher"),
     "tap_5": _b("mute"),
-    "tap_2": _b("media_play_pause"),
+    "tap_2": _b("none"),
     # corner double-taps (any finger count; single tap falls back to tap_N)
     "cornerdbl_top_left": _b("window_close"),
     "cornerdbl_top_right": _b("window_maximize"),

@@ -25,7 +25,15 @@ class ConfigTest(unittest.TestCase):
         fresh = config_mod.default_config()
         self.assertEqual(fresh["recognizer"]["swipe_start_px"],
                          config_mod.DEFAULT_RECOGNIZER["swipe_start_px"])
-        self.assertEqual(fresh["bindings"]["tap_2"]["action"], "media_play_pause")
+        self.assertEqual(fresh["bindings"]["tap_2"]["action"], "none")
+
+    def test_tap2_defaults_to_none_but_preserves_user_override(self):
+        self.assertEqual(
+            config_mod.default_config()["bindings"]["tap_2"]["action"], "none")
+        cfg = config_mod.merge_config({
+            "bindings": {"tap_2": {"action": "media_play_pause"}}
+        })
+        self.assertEqual(cfg["bindings"]["tap_2"]["action"], "media_play_pause")
 
     def test_merge_config_rejects_non_dict_and_invalid_recognizer_values(self):
         self.assertEqual(config_mod.merge_config(None), config_mod.default_config())

@@ -55,6 +55,25 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
                 with open(os.path.join(gui_dir, name), encoding="utf-8") as f:
                     self.assertNotIn("CssProvider", f.read(), name)
 
+    def test_health_banner_and_grab_switch_wiring(self):
+        window_src = self._read("gestureflow/gui/window.py")
+        self.assertIn("Adw.Banner", window_src)
+        self.assertIn("set_revealed(False)", window_src)
+        self.assertIn('grp.getgrnam("input")', window_src)
+        self.assertIn("/dev/uinput", window_src)
+        self.assertIn("Copy Command", window_src)
+        self.assertIn("Start Service", window_src)
+        self.assertIn("usermod -aG input", window_src)
+
+        settings_src = self._read("gestureflow/gui/tabs_settings.py")
+        self.assertIn("Exclusive Touchpad Grab", settings_src)
+        self.assertIn('device["grab"]', settings_src)
+        self.assertIn("Adw.SwitchRow", settings_src)
+
+        service_src = self._read("gestureflow/gui/tabs_service.py")
+        self.assertIn("Last Gesture", service_src)
+        self.assertIn("last_gesture", service_src)
+
 
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
@@ -77,6 +96,23 @@ class GuiImportTest(unittest.TestCase):
         self.assertIs(tabs_service.Gio, GioRepo)
         self.assertIs(tabs_settings._service_reason, common._service_reason)
         self.assertIs(editor.os, os)
+
+    def test_human_gesture_format(self):
+        from gestureflow.gui.tabs_service import _human_gesture
+
+        self.assertEqual(_human_gesture(None), "-")
+        self.assertEqual(_human_gesture(""), "-")
+        self.assertEqual(
+            _human_gesture("swipe_4_right -> volume_up"),
+            "4F Swipe Right → Volume Up")
+        self.assertEqual(
+            _human_gesture("pinch_3_in -> brightness_down"),
+            "3F Pinch In → Brightness Down")
+        self.assertEqual(
+            _human_gesture("tap_2 -> none"), "2F Tap → — None —")
+        self.assertEqual(
+            _human_gesture("cornerdbl_top_left -> window_close"),
+            "Corner Double-Tap Top-Left → Close Window")
 
     def _editor_stub(self, action, command="", shortcut=""):
         from gestureflow.gui.common import ACTION_LABELS

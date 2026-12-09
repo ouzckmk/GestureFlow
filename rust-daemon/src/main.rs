@@ -42,6 +42,7 @@ pub struct Shared {
     busy: AtomicBool,
     frame_mode: Mutex<String>,
     reload_requested: AtomicBool,
+    last_gesture: Mutex<Option<String>>,
     executor: Arc<Executor>,
     conn: Option<zbus::Connection>,
 }
@@ -70,9 +71,22 @@ impl Shared {
             "io_calls": self.io_calls.load(Ordering::Relaxed),
             "frame_mode": self.frame_mode.lock().unwrap().clone(),
             "debug_tap": cfg.debug_tap,
+            "last_gesture": self.last_gesture.lock().unwrap().clone(),
         })
         .to_string()
     }
+}
+
+fn format_last_gesture(key: &str, action: &str) -> String {
+    format!("{key} -> {action}")
+}
+
+fn grab_wanted(cfg: &Config) -> bool {
+    cfg.device.grab && cfg.device.virtual_forward
+}
+
+fn grab_changed(active_want_grab: bool, cfg: &Config) -> bool {
+    grab_wanted(cfg) != active_want_grab
 }
 
 fn rss_kb() -> u64 {
@@ -264,7 +278,9 @@ impl<'a> LoopCtx<'a> {
             st.last_dispatch.insert(gev.key(), now_ms);
         }
         let t0 = Instant::now();
+        let last = format_last_gesture(&gev.key(), &binding.action);
         if self.cmd_tx.blocking_send((binding, gev.clone())).is_ok() {
+            *self.shared.last_gesture.lock().unwrap() = Some(last);
             let _ = t0;
         }
     }
@@ -523,6 +539,7 @@ fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::Virtual
 fn device_loop(
     mut dev: evdev::Device,
     virt: Option<evdev::uinput::VirtualDevice>,
+    want_grab: bool,
     shared: Arc<Shared>,
     cmd_tx: tokio::sync::mpsc::Sender<(Binding, GestureEvent)>,
     sig_tx: tokio::sync::mpsc::Sender<String>,
@@ -585,9 +602,31 @@ fn device_loop(
             dims.apply_to(&mut nc.recognizer);
             recognizer.update_config(nc.recognizer);
             shared.executor.set_desktop(nc.desktop_preset.clone());
+            let grab_now = grab_wanted(&nc);
             *shared.cfg.write().unwrap() = nc;
             shared.executor.reset_cont();
             log("config reloaded");
+            if grab_changed(want_grab, &shared.cfg.read().unwrap()) {
+                log(&format!(
+                    "device.grab changed ({want_grab} -> {grab_now}); restarting device session"
+                ));
+                if st.mode == FrameMode::Buffer {
+                    let buf = std::mem::take(&mut st.buffer);
+                    if let Some(v) = virt.as_mut() {
+                        for f in &buf {
+                            write_frame(v, f);
+                        }
+                    }
+                }
+                if let Some(v) = virt.as_mut() {
+                    release_all_virtual(v);
+                }
+                shared.executor.release_all();
+                if virt.is_some() {
+                    let _ = dev.ungrab();
+                }
+                return;
+            }
         }
 
         // recognizer poll (finalize lifts into silence + corner expiry)
@@ -761,6 +800,8 @@ impl DaemonApi {
                 resolve_binding(&cfg, ev)
             };
             if let Some(b) = binding {
+                *self.shared.last_gesture.lock().unwrap() =
+                    Some(format_last_gesture(&ev.key(), &b.action));
                 self.shared.executor.dispatch(&b, ev).await;
             }
         }
@@ -866,6 +907,7 @@ async fn main() {
         busy: AtomicBool::new(false),
         frame_mode: Mutex::new("forward".into()),
         reload_requested: AtomicBool::new(false),
+        last_gesture: Mutex::new(None),
         executor: executor.clone(),
         conn: conn.clone(),
     });
@@ -874,8 +916,11 @@ async fn main() {
     let (sig_tx, mut sig_rx) = tokio::sync::mpsc::channel::<String>(64);
     {
         let ex = executor.clone();
+        let shared2 = shared.clone();
         tokio::spawn(async move {
             while let Some((binding, event)) = cmd_rx.recv().await {
+                *shared2.last_gesture.lock().unwrap() =
+                    Some(format_last_gesture(&event.key(), &binding.action));
                 ex.dispatch(&binding, &event).await;
             }
         });
@@ -949,6 +994,7 @@ async fn main() {
             device_loop(
                 dev,
                 virt,
+                want_grab,
                 shared2.clone(),
                 cmd_tx.clone(),
                 sig_tx.clone(),
@@ -1051,5 +1097,63 @@ mod candidate_tests {
             true,
             true
         ));
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn format_last_gesture_text() {
+        assert_eq!(
+            format_last_gesture("swipe_4_right", "volume_up"),
+            "swipe_4_right -> volume_up"
+        );
+    }
+
+    #[test]
+    fn grab_change_detection() {
+        let mut cfg = Config::default();
+        assert!(grab_wanted(&cfg));
+        assert!(!grab_changed(true, &cfg));
+
+        cfg.device.grab = false;
+        assert!(!grab_wanted(&cfg));
+        assert!(grab_changed(true, &cfg));
+        assert!(!grab_changed(false, &cfg));
+
+        cfg.device.grab = true;
+        cfg.device.virtual_forward = false;
+        assert!(!grab_wanted(&cfg));
+        assert!(grab_changed(true, &cfg));
+    }
+
+    #[tokio::test]
+    async fn status_json_includes_last_gesture() {
+        let executor = Executor::new(None).await;
+        let shared = Shared {
+            cfg: RwLock::new(Config::default()),
+            config_path: PathBuf::from("config.json"),
+            device_path: Mutex::new(None),
+            device_name: Mutex::new(None),
+            started: Instant::now(),
+            recognized: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            io_calls: AtomicU64::new(0),
+            busy: AtomicBool::new(false),
+            frame_mode: Mutex::new("forward".into()),
+            reload_requested: AtomicBool::new(false),
+            last_gesture: Mutex::new(None),
+            executor,
+            conn: None,
+        };
+        let v: serde_json::Value = serde_json::from_str(&shared.status_json()).unwrap();
+        assert!(v["last_gesture"].is_null());
+
+        *shared.last_gesture.lock().unwrap() =
+            Some(format_last_gesture("swipe_4_right", "volume_up"));
+        let v: serde_json::Value = serde_json::from_str(&shared.status_json()).unwrap();
+        assert_eq!(v["last_gesture"], "swipe_4_right -> volume_up");
     }
 }

@@ -1,5 +1,5 @@
 //! Volume/brightness backends with fallbacks:
-//! COSMIC D-Bus -> brightnessctl -> sysfs
+//! COSMIC D-Bus -> GNOME/KDE D-Bus -> brightnessctl -> sysfs
 //! (volume uses pactl when the COSMIC daemon is unavailable).
 
 use super::Executor;
@@ -7,13 +7,71 @@ use super::Executor;
 pub(super) const COSMIC_NAME: &str = "com.system76.CosmicSettingsDaemon";
 pub(super) const COSMIC_PATH: &str = "/com/system76/CosmicSettingsDaemon";
 pub(super) const COSMIC_IFACE: &str = "com.system76.CosmicSettingsDaemon";
+pub(super) const GNOME_NAME: &str = "org.gnome.SettingsDaemon.Power";
+pub(super) const GNOME_PATH: &str = "/org/gnome/SettingsDaemon/Power";
+pub(super) const GNOME_IFACE: &str = "org.gnome.SettingsDaemon.Power.Screen";
+pub(super) const KDE_NAME: &str = "org.kde.Solid.PowerManagement";
+pub(super) const KDE_PATH: &str = "/org/kde/Solid/PowerManagement/Actions/BrightnessControl";
+pub(super) const KDE_IFACE: &str = "org.kde.Solid.PowerManagement.Actions.BrightnessControl";
 
 impl Executor {
-    async fn cosmic_proxy(&self) -> Option<zbus::Proxy<'static>> {
+    async fn dbus_proxy(
+        &self,
+        name: &'static str,
+        path: &'static str,
+        iface: &'static str,
+    ) -> Option<zbus::Proxy<'static>> {
         let c = self.conn.clone()?;
-        zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+        zbus::Proxy::new(&c, name, path, iface).await.ok()
+    }
+    async fn cosmic_proxy(&self) -> Option<zbus::Proxy<'static>> {
+        self.dbus_proxy(COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
             .await
-            .ok()
+    }
+    pub(super) async fn gnome_proxy(&self) -> Option<zbus::Proxy<'static>> {
+        self.dbus_proxy(GNOME_NAME, GNOME_PATH, GNOME_IFACE).await
+    }
+    pub(super) async fn kde_proxy(&self) -> Option<zbus::Proxy<'static>> {
+        self.dbus_proxy(KDE_NAME, KDE_PATH, KDE_IFACE).await
+    }
+    pub(super) async fn call_i32(proxy: &zbus::Proxy<'_>, method: &str) -> Option<i32> {
+        let reply = proxy.call_method(method, &()).await.ok()?;
+        reply.body().deserialize::<i32>().ok()
+    }
+    async fn kde_read_pct(&self, p: &zbus::Proxy<'_>) -> Option<f64> {
+        let cur = Self::call_i32(p, "brightness").await? as f64;
+        let max = Self::call_i32(p, "brightnessMax").await? as f64;
+        if max > 0.0 {
+            Some((cur * 100.0 / max).clamp(0.0, 100.0))
+        } else {
+            None
+        }
+    }
+    pub(super) async fn kde_step(&self, up: bool) -> bool {
+        let Some(p) = self.kde_proxy().await else {
+            return false;
+        };
+        let (Some(cur), Some(max)) = (
+            Self::call_i32(&p, "brightness").await,
+            Self::call_i32(&p, "brightnessMax").await,
+        ) else {
+            return false;
+        };
+        if max <= 0 {
+            return false;
+        }
+        let delta = (max / 20).max(1);
+        let target = if up { cur + delta } else { cur - delta }.clamp(0, max);
+        p.call_method("setBrightnessSilent", &(target,))
+            .await
+            .is_ok()
+    }
+    pub(super) async fn gnome_step(&self, up: bool) -> bool {
+        let Some(p) = self.gnome_proxy().await else {
+            return false;
+        };
+        let method = if up { "StepUp" } else { "StepDown" };
+        p.call_method(method, &()).await.is_ok()
     }
     pub(super) async fn prop_get_i32(
         proxy: &zbus::Proxy<'_>,
@@ -47,8 +105,18 @@ impl Executor {
                 .await
                 .map(|s| s.success())
                 .unwrap_or(false),
-            "IncreaseDisplayBrightness" => Self::brightnessctl_step("5%+").await,
-            "DecreaseDisplayBrightness" => Self::brightnessctl_step("5%-").await,
+            "IncreaseDisplayBrightness" => {
+                if self.gnome_step(true).await || self.kde_step(true).await {
+                    return true;
+                }
+                Self::brightnessctl_step("5%+").await
+            }
+            "DecreaseDisplayBrightness" => {
+                if self.gnome_step(false).await || self.kde_step(false).await {
+                    return true;
+                }
+                Self::brightnessctl_step("5%-").await
+            }
             _ => false,
         }
     }
@@ -153,6 +221,16 @@ impl Executor {
                     }
                 };
                 return Some(raw as f64 * 100.0 / maxv as f64);
+            }
+        }
+        if let Some(p) = self.gnome_proxy().await {
+            if let Ok(raw) = Self::prop_get_i32(&p, "Brightness").await {
+                return Some((raw as f64).clamp(0.0, 100.0));
+            }
+        }
+        if let Some(p) = self.kde_proxy().await {
+            if let Some(pct) = self.kde_read_pct(&p).await {
+                return Some(pct);
             }
         }
         if let Some(pct) = Self::brightnessctl_read_pct().await {

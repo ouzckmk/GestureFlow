@@ -48,12 +48,14 @@
 | 4-finger swipe ↑/↓ | Brightness up / down |
 | 5-finger swipe ←/→ | Previous / next workspace |
 | 3/4-finger pinch | Brightness / volume |
-| 2–5 finger tap | Play-pause / overview / launcher / mute |
+| 3–5 finger tap | Overview / launcher / mute |
 | Corner double-tap | Close / maximize / minimize window |
 
-Note: 2-finger taps (`tap_2`, by default play/pause) are not suppressed on
-the virtual touchpad, so they fire alongside the desktop's right-click
-behavior unless the `tap_2` binding is set to `None`.
+Note: 2-finger taps (`tap_2`) are unbound by default (`none`), so they do
+not conflict with the desktop's right-click behavior out of the box; you
+can assign `tap_2` in the Gestures tab if you want it. Passive mode can
+be toggled directly in the Detection tab (**Exclusive Touchpad Grab**
+off) if gestures conflict with native desktop gestures.
 
 ## Install
 
@@ -110,9 +112,10 @@ and it never logs keystrokes** (the daemon only talks to the local
 session D-Bus, PipeWire/PulseAudio and sysfs). It needs the `input`
 group (to read raw evdev multitouch events) and write access to
 `/dev/uinput` (to create the virtual touchpad/keyboard it forwards
-events through). If you prefer not to grab the device, set
-`"grab": false` in the config for passive mode — the desktop's native
-gestures then apply too.
+events through). If you prefer not to grab the device, turn off
+**Exclusive Touchpad Grab** in the Detection tab (or set `"grab": false`
+in the config) for passive mode — the desktop's native gestures then
+apply too.
 
 ## Compatibility & Status
 
@@ -129,9 +132,9 @@ with your `libinput list-devices` output if something behaves differently.
 journalctl --user -u gestureflow -f        # live logs
 ```
 
-If gestures interfere with your desktop's native ones, set
-`"grab": false` in `~/.config/gestureflow/config.json` (passive mode)
-and restart the service.
+If gestures interfere with your desktop's native ones, turn off
+**Exclusive Touchpad Grab** in the Detection tab (passive mode; it
+applies immediately via a daemon reload, no restart needed).
 
 ## Uninstall
 

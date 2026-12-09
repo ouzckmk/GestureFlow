@@ -199,7 +199,7 @@ impl Default for Config {
         add("tap_3", b("workspace_overview", false));
         add("tap_4", b("app_launcher", false));
         add("tap_5", b("mute", false));
-        add("tap_2", b("media_play_pause", false));
+        add("tap_2", b("none", false));
         add("cornerdbl_top_left", b("window_close", false));
         add("cornerdbl_top_right", b("window_maximize", false));
         add("cornerdbl_bottom_left", b("window_minimize", false));
@@ -469,9 +469,20 @@ mod tests {
             assert!(cfg.enabled);
             assert_eq!(
                 cfg.bindings.get("tap_2").map(|b| b.action.as_str()),
-                Some("media_play_pause")
+                Some("none")
             );
         }
+    }
+
+    #[test]
+    fn merge_config_preserves_explicit_tap2_override() {
+        let cfg = merge_config(&serde_json::json!({
+            "bindings": {"tap_2": {"action": "media_play_pause"}}
+        }));
+        assert_eq!(
+            cfg.bindings.get("tap_2").map(|b| b.action.as_str()),
+            Some("media_play_pause")
+        );
     }
 
     #[test]

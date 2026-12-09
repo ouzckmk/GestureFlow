@@ -57,8 +57,43 @@ class SettingsMixin:
         desk_group.add(self._desktop_combo)
         page.add(desk_group)
 
+        device_group = Adw.PreferencesGroup(title="Device")
+        self._grab_refreshing = False
+        self._grab_switch = Adw.SwitchRow(
+            title="Exclusive Touchpad Grab",
+            subtitle="Turn off for passive mode if gestures conflict with native desktop gestures",
+        )
+        self._grab_switch.set_active(
+            bool((self.cfg.get("device") or {}).get("grab", True)))
+        self._grab_switch.connect("notify::active", self._on_grab_toggled)
+        device_group.add(self._grab_switch)
+        page.add(device_group)
+
         self._refresh_presets()
         return page
+
+    def _refresh_grab_switch(self):
+        switch = getattr(self, "_grab_switch", None)
+        if switch is None:
+            return
+        self._grab_refreshing = True
+        try:
+            switch.set_active(bool((self.cfg.get("device") or {}).get("grab", True)))
+        finally:
+            self._grab_refreshing = False
+
+    def _on_grab_toggled(self, switch, _param=None):
+        if getattr(self, "_grab_refreshing", False):
+            return
+        device = self.cfg.setdefault("device", {})
+        device["grab"] = bool(switch.get_active())
+        reloaded = self._save()
+        state = "on" if device["grab"] else "off (passive mode)"
+        if reloaded:
+            self._toast(f"Exclusive touchpad grab {state} (sent to service)")
+        else:
+            self._toast(
+                f"Grab setting saved but not sent to the service. Reason: {_service_reason()}")
 
     def _match_preset(self, rec):
         for name, p in PRESETS.items():

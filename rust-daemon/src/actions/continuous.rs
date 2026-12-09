@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::Notify;
 
-use super::cosmic::{COSMIC_IFACE, COSMIC_NAME, COSMIC_PATH};
+use super::cosmic::{
+    COSMIC_IFACE, COSMIC_NAME, COSMIC_PATH, GNOME_IFACE, GNOME_NAME, GNOME_PATH, KDE_IFACE,
+    KDE_NAME, KDE_PATH,
+};
 use super::Executor;
 use crate::recognizer::GestureEvent;
 
@@ -260,42 +263,103 @@ fn cosmic_disabled(until: Option<Instant>, now: Instant) -> bool {
 
 pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zbus::Connection>) {
     tokio::spawn(async move {
-        let mut proxy = None;
-        let mut bri_max: i32 = 65535;
-        // After a COSMIC proxy/call failure (typical on GNOME/KDE), skip
-        // D-Bus for a cooldown instead of paying a failing round-trip on
-        // every brightness frame; fallbacks below run immediately anyway.
+        // COSMIC is tried first, then GNOME, then KDE; each backend has
+        // its own proxy cache + 30 s backoff so services that are absent
+        // on this desktop are not retried on every brightness frame.
+        let mut cosmic_proxy = None;
+        let mut cosmic_max: i32 = 65535;
         let mut cosmic_disabled_until: Option<Instant> = None;
+        let mut gnome_proxy = None;
+        let mut gnome_disabled_until: Option<Instant> = None;
+        let mut kde_proxy = None;
+        let mut kde_max: i32 = 10000;
+        let mut kde_disabled_until: Option<Instant> = None;
         loop {
             let pct = q.take().await;
             let mut written = false;
             if let Some(c) = conn2.clone() {
-                if !cosmic_disabled(cosmic_disabled_until, Instant::now()) {
-                    if proxy.is_none() {
-                        proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
+                let now = Instant::now();
+                if !cosmic_disabled(cosmic_disabled_until, now) {
+                    if cosmic_proxy.is_none() {
+                        cosmic_proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
                             .await
                             .ok();
-                        if proxy.is_none() {
-                            cosmic_disabled_until =
-                                Some(Instant::now() + std::time::Duration::from_secs(30));
-                        } else if let Some(p) = &proxy {
+                        if cosmic_proxy.is_none() {
+                            cosmic_disabled_until = Some(now + std::time::Duration::from_secs(30));
+                        } else if let Some(p) = &cosmic_proxy {
                             if let Ok(v) = Executor::prop_get_i32(p, "MaxDisplayBrightness").await {
                                 if v > 0 {
-                                    bri_max = v;
+                                    cosmic_max = v;
                                 }
                             }
                         }
                     }
-                    if let Some(p) = &proxy {
-                        let raw = (pct / 100.0 * bri_max as f64)
+                    if let Some(p) = &cosmic_proxy {
+                        let raw = (pct / 100.0 * cosmic_max as f64)
                             .round()
-                            .clamp(0.0, bri_max as f64) as i32;
+                            .clamp(0.0, cosmic_max as f64) as i32;
                         if p.set_property("DisplayBrightness", raw).await.is_ok() {
                             written = true;
                             cosmic_disabled_until = None;
                         } else {
-                            proxy = None;
+                            cosmic_proxy = None;
                             cosmic_disabled_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        }
+                    }
+                }
+                if !written && !cosmic_disabled(gnome_disabled_until, Instant::now()) {
+                    if gnome_proxy.is_none() {
+                        gnome_proxy = zbus::Proxy::new(&c, GNOME_NAME, GNOME_PATH, GNOME_IFACE)
+                            .await
+                            .ok();
+                        if gnome_proxy.is_none() {
+                            gnome_disabled_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        }
+                    }
+                    if let Some(p) = &gnome_proxy {
+                        let raw = pct.clamp(0.0, 100.0).round() as i32;
+                        if p.set_property("Brightness", raw).await.is_ok() {
+                            written = true;
+                            gnome_disabled_until = None;
+                        } else {
+                            gnome_proxy = None;
+                            gnome_disabled_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        }
+                    }
+                }
+                if !written && !cosmic_disabled(kde_disabled_until, Instant::now()) {
+                    if kde_proxy.is_none() {
+                        kde_proxy = zbus::Proxy::new(&c, KDE_NAME, KDE_PATH, KDE_IFACE)
+                            .await
+                            .ok();
+                        match &kde_proxy {
+                            None => {
+                                kde_disabled_until =
+                                    Some(Instant::now() + std::time::Duration::from_secs(30));
+                            }
+                            Some(p) => match Executor::call_i32(p, "brightnessMax").await {
+                                Some(v) if v > 0 => kde_max = v,
+                                _ => {
+                                    kde_proxy = None;
+                                    kde_disabled_until =
+                                        Some(Instant::now() + std::time::Duration::from_secs(30));
+                                }
+                            },
+                        }
+                    }
+                    if let Some(p) = &kde_proxy {
+                        let raw = (pct / 100.0 * kde_max as f64)
+                            .round()
+                            .clamp(0.0, kde_max as f64) as i32;
+                        if p.call_method("setBrightnessSilent", &(raw,)).await.is_ok() {
+                            written = true;
+                            kde_disabled_until = None;
+                        } else {
+                            kde_proxy = None;
+                            kde_disabled_until =
                                 Some(Instant::now() + std::time::Duration::from_secs(30));
                         }
                     }

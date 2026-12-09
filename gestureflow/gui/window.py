@@ -1,6 +1,10 @@
 """Main window: compact Adw shell with view-switcher header and toasts."""
 
+import grp
 import json
+import os
+import pwd
+import subprocess
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -10,6 +14,20 @@ from .common import DBUS_IFACE, DBUS_NAME, DBUS_PATH, _service_reason
 from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
 from .tabs_settings import SettingsMixin
+
+
+def _user_in_input_group():
+    try:
+        gid = grp.getgrnam("input").gr_gid
+    except KeyError:
+        return False
+    gids = set(os.getgroups())
+    gids.add(os.getgid())
+    try:
+        gids.add(pwd.getpwuid(os.getuid()).pw_gid)
+    except (KeyError, OSError):
+        pass
+    return gid in gids
 
 
 class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWindow):
@@ -37,6 +55,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._preset_refreshing = False
         self._desktop_refreshing = False
         self._file_dialog = None
+        self._banner_action = "copy-input"
 
         self.view_stack = Adw.ViewStack()
         self.toast_overlay = Adw.ToastOverlay()
@@ -68,6 +87,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         header.pack_end(menu_button)
         toolbar.add_top_bar(header)
 
+        self.health_banner = Adw.Banner()
+        self.health_banner.set_revealed(False)
+        self.health_banner.connect("button-clicked", self._on_health_banner_button)
+        toolbar.add_top_bar(self.health_banner)
+
         gestures_page = self.view_stack.add_titled(
             self._build_matrix_page(), "gestures", "Gestures")
         gestures_page.set_icon_name("input-touchpad-symbolic")
@@ -91,6 +115,66 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             toast = Adw.Toast.new(msg)
             toast.set_timeout(2)
             overlay.add_toast(toast)
+
+    # -- first-run health banner ------------------------------------------
+
+    def _show_banner(self, title, button_label, action):
+        self._banner_action = action
+        self.health_banner.set_title(title)
+        self.health_banner.set_button_label(button_label)
+        self.health_banner.set_revealed(True)
+
+    def _update_health_banner(self, daemon_ok=True):
+        banner = getattr(self, "health_banner", None)
+        if banner is None:
+            return
+        if not _user_in_input_group():
+            self._show_banner(
+                "Add your user to the 'input' group and log out/in for touchpad access",
+                "Copy Command",
+                "copy-input",
+            )
+            return
+        if os.path.exists("/dev/uinput") and not os.access("/dev/uinput", os.W_OK):
+            self._show_banner(
+                "/dev/uinput is not writable — the udev rule is required "
+                "for virtual-device forwarding",
+                "Copy Command",
+                "copy-udev",
+            )
+            return
+        if not daemon_ok:
+            self._show_banner(
+                "GestureFlow service is not running",
+                "Start Service",
+                "start-service",
+            )
+            return
+        banner.set_revealed(False)
+
+    def _on_health_banner_button(self, _banner):
+        kind = getattr(self, "_banner_action", "copy-input")
+        if kind == "copy-input":
+            user = os.environ.get("USER") or str(os.getuid())
+            self.get_clipboard().set_text(f"sudo usermod -aG input {user}")
+            self._toast("Command copied")
+        elif kind == "copy-udev":
+            self.get_clipboard().set_text(
+                "sudo udevadm control --reload-rules && sudo udevadm trigger")
+            self._toast("Command copied")
+        elif kind == "start-service":
+            subprocess.Popen(
+                ["systemctl", "--user", "enable", "--now", "gestureflow"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._toast("Starting service…")
+
+            def refresh_later():
+                self._refresh_status()
+                return False
+
+            GLib.timeout_add(1200, refresh_later)
 
     def _add_window_actions(self):
         def on_reload(_action, _param):
@@ -188,6 +272,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                     self._save()
                     self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
                     self._refresh_cells()
+                    if hasattr(self, "_refresh_grab_switch"):
+                        self._refresh_grab_switch()
                     self._toast(f"Profile imported: {path}")
                 except Exception as exc:  # noqa: BLE001
                     self._toast(f"Import failed: {exc}")

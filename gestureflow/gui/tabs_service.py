@@ -4,7 +4,33 @@ import json
 
 from gi.repository import Adw, Gio, Gtk
 
-from .common import _service_reason
+from .common import ACTION_LABELS, _service_reason
+
+
+def _human_gesture(value):
+    """Format 'swipe_4_right -> volume_up' as '4F Swipe Right → Volume Up'."""
+    if not value:
+        return "-"
+    parts = [p.strip() for p in str(value).split("->", 1)]
+    if len(parts) != 2:
+        return str(value)
+    key, action = parts
+    label = ACTION_LABELS.get(action, action)
+    bits = key.split("_")
+    gesture = key
+    if key.startswith("swipe_") and len(bits) == 3:
+        gesture = f"{bits[1]}F Swipe {bits[2].title()}"
+    elif key.startswith("pinch_") and len(bits) == 3:
+        gesture = f"{bits[1]}F Pinch {bits[2].title()}"
+    elif key.startswith("tap_") and len(bits) == 2:
+        gesture = f"{bits[1]}F Tap"
+    elif key.startswith("cornerdbl_") and len(bits) == 3:
+        corner = f"{bits[1].title()}-{bits[2].title()}"
+        gesture = f"Corner Double-Tap {corner}"
+    elif key.startswith("corner_") and len(bits) == 4:
+        corner = f"{bits[2].title()}-{bits[3].title()}"
+        gesture = f"{bits[1]}F Corner {corner}"
+    return f"{gesture} → {label}"
 
 
 class ServiceMixin:
@@ -21,8 +47,8 @@ class ServiceMixin:
 
         self._svc_rows = {}
         for title in ("Status", "Device", "Uptime & RAM",
-                      "Recognized / Dispatched", "Last / Max Latency",
-                      "Assigned Gestures"):
+                      "Recognized / Dispatched", "Last Gesture",
+                      "Last / Max Latency", "Assigned Gestures"):
             row = Adw.ActionRow()
             if hasattr(row, "set_use_markup"):
                 row.set_use_markup(False)
@@ -69,6 +95,7 @@ class ServiceMixin:
             self._set_svc(
                 "Recognized / Dispatched",
                 f"{data.get('recognized')} • {data.get('dispatched')}")
+            self._set_svc("Last Gesture", _human_gesture(data.get("last_gesture")))
             self._set_svc(
                 "Last / Max Latency",
                 f"{data.get('last_dispatch_ms')} ms (max {data.get('max_dispatch_ms')} ms)")
@@ -81,17 +108,21 @@ class ServiceMixin:
                     self._svc_diag_row.set_visible(True)
                 else:
                     self._svc_diag_row.set_visible(False)
+            if hasattr(self, "_update_health_banner"):
+                self._update_health_banner(True)
             return "Enabled" if data.get("enabled") else "Disabled"
 
         self._set_svc("Status", "Not running")
         for title in ("Device", "Uptime & RAM", "Recognized / Dispatched",
-                      "Last / Max Latency", "Assigned Gestures"):
+                      "Last Gesture", "Last / Max Latency", "Assigned Gestures"):
             self._set_svc(title, "-")
         if hasattr(self, "_svc_diag_row"):
             self._svc_diag_row.set_subtitle(
                 f"Service is not running (start it with: "
                 f"systemctl --user start gestureflow). {_service_reason()}")
             self._svc_diag_row.set_visible(True)
+        if hasattr(self, "_update_health_banner"):
+            self._update_health_banner(False)
         return "Service is not running"
 
     def _refresh_status_cb(self):
