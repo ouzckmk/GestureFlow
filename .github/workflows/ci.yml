@@ -74,7 +74,12 @@ jobs:
       - name: Smoke test .deb in Ubuntu 24.04 container
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" -w /dist ubuntu:24.04 bash -euc '
-            apt-get update
+            for attempt in 1 2 3 4 5; do
+              if apt-get update; then break; fi
+              echo "apt-get update failed (attempt $attempt/5), retrying..."
+              if [ "$attempt" = "5" ]; then exit 100; fi
+              sleep 15
+            done
             DEBIAN_FRONTEND=noninteractive apt-get install -y ./gestureflow_*_amd64.deb
             gestureflow-daemon --version
             PYTHONPATH=/usr/lib/gestureflow python3 -c "import gestureflow.gui, gestureflow.config, gestureflow.models"
