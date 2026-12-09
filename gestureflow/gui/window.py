@@ -1,8 +1,8 @@
-"""Main window: header bar, notebook shell, footer status bar."""
+"""Main window: compact Adw shell with view-switcher header and toasts."""
 
 import json
 
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import config as config_mod
 from ..models import FINGER_COUNTS
@@ -12,10 +12,18 @@ from .tabs_service import ServiceMixin
 from .tabs_settings import SettingsMixin
 
 
-class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
-    def __init__(self):
-        super().__init__(title="GestureFlow — Touchpad Gestures")
-        self.set_default_size(1180, 660)
+class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWindow):
+    def __init__(self, application=None):
+        kwargs = {
+            "title": "GestureFlow — Touchpad Gestures",
+            "default_width": 640,
+            "default_height": 580,
+            "resizable": False,
+        }
+        if application is not None:
+            kwargs["application"] = application
+        super().__init__(**kwargs)
+
         self.cfg = config_mod.load_config()
         self._row_combos = {}
         self._row_chips = {}
@@ -23,54 +31,85 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
         self._current_finger = FINGER_COUNTS[0]
         self._current_segment = FINGER_COUNTS[0]
         self._selected_key = f"swipe_{FINGER_COUNTS[0]}_left"
-        self._test_btn = None
         self._segments = {}
         self._preset_radios = {}
         self._refreshing = False
         self._preset_refreshing = False
+        self._desktop_refreshing = False
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.add(root)
+        self.view_stack = Adw.ViewStack()
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toast_overlay.set_child(self.view_stack)
 
-        header = Gtk.HeaderBar()
-        header.set_title("GestureFlow")
-        header.set_subtitle("Touchpad Gestures")
-        header.set_show_close_button(True)
-        self.set_titlebar(header)
+        toolbar = Adw.ToolbarView()
+        toolbar.set_content(self.toast_overlay)
+
+        header = Adw.HeaderBar()
+        switcher = Adw.ViewSwitcher()
+        switcher.set_stack(self.view_stack)
+        switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        header.set_title_widget(switcher)
 
         self.enabled_switch = Gtk.Switch()
         self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
-        self.enabled_switch.set_tooltip_text("Enable / disable the service")
+        self.enabled_switch.set_tooltip_text("Enable / disable daemon")
         self.enabled_switch.connect("notify::active", self._on_enabled_toggled)
-        hb = Gtk.Box(spacing=6)
-        hb.pack_start(Gtk.Label(label="Enabled"), False, False, 0)
-        hb.pack_start(self.enabled_switch, False, False, 0)
+        hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        hb.append(Gtk.Label(label="Enabled"))
+        hb.append(self.enabled_switch)
         header.pack_end(hb)
 
-        reload_btn = Gtk.Button(label="Reload")
-        reload_btn.connect("clicked", lambda *_: self._dbus_call_bool("Reload"))
-        header.pack_end(reload_btn)
+        menu = Gio.Menu()
+        menu.append("Reload Service", "win.reload")
+        menu.append("Import Profile…", "win.import-profile")
+        menu.append("Export Profile…", "win.export-profile")
+        menu_button = Gtk.MenuButton()
+        menu_button.set_icon_name("open-menu-symbolic")
+        menu_button.set_menu_model(menu)
+        menu_button.set_tooltip_text("Menu")
+        header.pack_end(menu_button)
+        toolbar.add_top_bar(header)
 
-        notebook = Gtk.Notebook()
-        notebook.append_page(self._build_matrix_page(), Gtk.Label(label="Gestures"))
-        notebook.append_page(self._build_settings_page(), Gtk.Label(label="Detection Mode"))
-        notebook.append_page(self._build_service_page(), Gtk.Label(label="Service Status"))
-        root.pack_start(notebook, True, True, 0)
+        gestures_page = self.view_stack.add_titled(
+            self._build_matrix_page(), "gestures", "Gestures")
+        gestures_page.set_icon_name("input-touchpad-symbolic")
+        detection_page = self.view_stack.add_titled(
+            self._build_settings_page(), "detection", "Detection")
+        detection_page.set_icon_name("preferences-system-symbolic")
+        service_page = self.view_stack.add_titled(
+            self._build_service_page(), "service", "Service")
+        service_page.set_icon_name("system-run-symbolic")
 
-        statusbar = Gtk.Box(spacing=8)
-        statusbar.set_margin_start(12); statusbar.set_margin_end(12)
-        statusbar.set_margin_top(5); statusbar.set_margin_bottom(5)
-        self.status_label = Gtk.Label(label="Ready", xalign=0)
-        statusbar.pack_start(self.status_label, True, True, 0)
-        test_btn = Gtk.Button(label="Test selected gesture")
-        test_btn.connect("clicked", self._on_test_clicked)
-        self._test_btn = test_btn
-        statusbar.pack_start(test_btn, False, False, 0)
-        root.pack_start(statusbar, False, False, 0)
-
-        self._set_selected_key(self._selected_key)
+        self.set_content(toolbar)
+        self._add_window_actions()
         self._refresh_status()
         GLib.timeout_add(3000, self._refresh_status_cb)
+
+    # -- feedback -----------------------------------------------------------
+
+    def _toast(self, msg):
+        overlay = getattr(self, "toast_overlay", None)
+        if overlay is not None:
+            toast = Adw.Toast.new(msg)
+            toast.set_timeout(2)
+            overlay.add_toast(toast)
+
+    def _add_window_actions(self):
+        def on_reload(_action, _param):
+            if self._dbus_call_bool("Reload"):
+                self._toast("Service reloaded")
+            else:
+                self._toast(f"Could not reload service. Reason: {_service_reason()}")
+
+        actions = (
+            ("reload", on_reload),
+            ("import-profile", lambda *_args: self._on_import()),
+            ("export-profile", lambda *_args: self._on_export()),
+        )
+        for name, callback in actions:
+            action = Gio.SimpleAction(name=name)
+            action.connect("activate", callback)
+            self.add_action(action)
 
     # -- gestures page -----------------------------------------------------
 
@@ -83,67 +122,78 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
         config_mod.save_config(self.cfg)
         self._dbus_call_bool("Reload")
         self._refresh_status()
-        self.status_label.set_text("Service " + ("enabled" if self.cfg["enabled"] else "disabled"))
+        self._toast("Service " + ("enabled" if self.cfg["enabled"] else "disabled"))
 
     def _set_selected_key(self, key):
-        if not key:
-            return
-        self._selected_key = key
-        btn = getattr(self, "_test_btn", None)
-        if btn is not None:
-            btn.set_tooltip_text(f"Test gesture: {key}")
-
-    def _on_test_clicked(self, _btn):
-        key = self._selected_key or "swipe_4_right"
-        ok = self._dbus_test(key)
-        if ok:
-            self.status_label.set_text(f"Test gesture sent: {key} (ok)")
-        else:
-            self.status_label.set_text(
-                f"Could not send test gesture ({key}). Reason: {_service_reason()}")
+        if key:
+            self._selected_key = key
 
     # -- import / export ---------------------------------------------------
 
-    def _on_export(self, _btn):
-        dlg = Gtk.FileChooserDialog(title="Export profile", parent=self,
-                                    action=Gtk.FileChooserAction.SAVE,
-                                    buttons=("_Cancel", Gtk.ResponseType.CANCEL, "_Save", Gtk.ResponseType.OK))
+    def _on_export(self):
+        dlg = Gtk.FileChooserNative(
+            title="Export profile",
+            action=Gtk.FileChooserAction.SAVE,
+            accept_label="_Save",
+            cancel_label="_Cancel",
+        )
+        dlg.set_transient_for(self)
         dlg.set_current_name("gestureflow-profile.json")
         dlg.set_do_overwrite_confirmation(True)
-        if dlg.run() == Gtk.ResponseType.OK:
-            path = dlg.get_filename()
-            try:
-                config_mod.save_config(self.cfg, path)
-                self.status_label.set_text(f"Profile exported: {path}")
-            except Exception as exc:  # noqa: BLE001
-                self.status_label.set_text(f"Export failed: {exc}")
-        dlg.destroy()
 
-    def _on_import(self, _btn):
-        dlg = Gtk.FileChooserDialog(title="Import profile", parent=self,
-                                    action=Gtk.FileChooserAction.OPEN,
-                                    buttons=("_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.OK))
+        def on_response(dialog, response):
+            if response == Gtk.ResponseType.OK:
+                path = dialog.get_filename()
+                try:
+                    config_mod.save_config(self.cfg, path)
+                    self._toast(f"Profile exported: {path}")
+                except Exception as exc:  # noqa: BLE001
+                    self._toast(f"Export failed: {exc}")
+            dialog.destroy()
+
+        dlg.connect("response", on_response)
+        dlg.show()
+
+    def _on_import(self):
+        dlg = Gtk.FileChooserNative(
+            title="Import profile",
+            action=Gtk.FileChooserAction.OPEN,
+            accept_label="_Open",
+            cancel_label="_Cancel",
+        )
+        dlg.set_transient_for(self)
         filt = Gtk.FileFilter()
         filt.set_name("JSON profile")
         filt.add_mime_type("application/json")
         dlg.add_filter(filt)
-        if dlg.run() == Gtk.ResponseType.OK:
-            path = dlg.get_filename()
-            try:
-                with open(path, encoding="utf-8") as f:
-                    raw = json.load(f)
-                self.cfg = config_mod.merge_config(raw)
-                self.cfg["preset"] = self._match_preset(self.cfg.get("recognizer") or {})
-                self._refresh_presets()
-                if hasattr(self, "_desktop_combo"):
-                    self._desktop_combo.set_active_id(self.cfg.get("desktop_preset", "cosmic"))
-                self._save()
-                self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
-                self._refresh_cells()
-                self.status_label.set_text(f"Profile imported: {path}")
-            except Exception as exc:  # noqa: BLE001
-                self.status_label.set_text(f"Import failed: {exc}")
-        dlg.destroy()
+
+        def on_response(dialog, response):
+            if response == Gtk.ResponseType.OK:
+                path = dialog.get_filename()
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        raw = json.load(f)
+                    self.cfg = config_mod.merge_config(raw)
+                    self.cfg["preset"] = self._match_preset(self.cfg.get("recognizer") or {})
+                    self._refresh_presets()
+                    if hasattr(self, "_desktop_combo"):
+                        values = ["cosmic", "gnome", "kde"]
+                        idx = values.index(self.cfg.get("desktop_preset", "cosmic"))
+                        self._desktop_refreshing = True
+                        try:
+                            self._desktop_combo.set_selected(idx)
+                        finally:
+                            self._desktop_refreshing = False
+                    self._save()
+                    self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
+                    self._refresh_cells()
+                    self._toast(f"Profile imported: {path}")
+                except Exception as exc:  # noqa: BLE001
+                    self._toast(f"Import failed: {exc}")
+            dialog.destroy()
+
+        dlg.connect("response", on_response)
+        dlg.show()
 
     # -- D-Bus ---------------------------------------------------------------
 
@@ -175,4 +225,3 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Gtk.Window):
             return bool(res.get_child_value(0).get_boolean())
         except Exception:  # noqa: BLE001
             return False
-

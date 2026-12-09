@@ -1,79 +1,110 @@
 """Action editor dialog (per-gesture binding + fine tuning)."""
+
 import os
 import shlex
 import shutil
 
-from gi.repository import Gdk, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..models import SHORTCUT_KEY_NAMES, split_shortcut
-from .common import ACTION_LABELS, _service_reason, list_apps
+from .common import ACTION_LABELS, _service_reason, combo_row, list_apps
+
+INVALID_INDEX = 4294967295
 
 
-class ActionEditor(Gtk.Dialog):
-    """Compact single-column action editor (Stitch design).
+def _spin_row(title, value, lower, upper, step):
+    return Adw.SpinRow(
+        title=title,
+        adjustment=Gtk.Adjustment(
+            value=value, lower=lower, upper=upper,
+            step_increment=step, page_increment=step),
+    )
+
+
+class ActionEditor(Adw.Window):
+    """Compact single-column action editor.
 
     Only the field relevant to the selected action is shown. Validation
     explains *why* a value is rejected, inline, and disables Save.
     Fine-tuning (gain / repeat interval) lives in an expander.
     """
+
     CONTINUOUS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
+    MODES = ("continuous", "step", "once")
 
     def __init__(self, parent, key, current):
-        super().__init__(title=f"Choose Action — {key}", transient_for=parent, flags=0)
-        self.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Save", Gtk.ResponseType.OK)
-        btns = [c for c in self.get_action_area().get_children()
-                if isinstance(c, Gtk.Button)]
-        self._ok_btn = btns[-1] if len(btns) > 1 else None
-        self.set_default_size(520, -1)
+        super().__init__(
+            title=f"Choose Action — {key}",
+            transient_for=parent,
+            modal=True,
+            default_width=460,
+            resizable=False,
+        )
+        self._accepted = False
+        self._action_ids = list(ACTION_LABELS)
+        self._mode_ids = list(self.MODES)
         current = current or {"action": "none"}
 
-        box = self.get_content_area()
-        box.set_spacing(10)
-        box.set_border_width(20)
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", self._on_cancel)
+        header.pack_start(cancel_btn)
+        save_btn = Gtk.Button(label="Save")
+        save_btn.add_css_class("suggested-action")
+        save_btn.connect("clicked", self._on_save)
+        header.pack_end(save_btn)
+        self._ok_btn = save_btn
+        toolbar.add_top_bar(header)
 
-        # daemon-down warning with reason (hidden when healthy)
-        self._warn = Gtk.Label(xalign=0, wrap=True)
-        self._warn.set_visible(False)
-        box.pack_start(self._warn, False, False, 0)
+        page = Adw.PreferencesPage()
 
         # Action
-        action_lbl = Gtk.Label(label="Action", xalign=0)
-        box.pack_start(action_lbl, False, False, 0)
-        self.combo = Gtk.ComboBoxText()
-        for k, label in ACTION_LABELS.items():
-            self.combo.append(k, label)
-        self.combo.set_active_id(current.get("action", "none"))
-        self.combo.connect("changed", self._on_action_changed)
-        box.pack_start(self.combo, False, False, 0)
-        self._launch_hint = Gtk.Label(
-            label="This action only sends the launcher key. To open a specific app, select “Launch App…” above.",
-            xalign=0, wrap=True)
+        action_group = Adw.PreferencesGroup(title="Action")
+        self._warn = Adw.ActionRow(
+            title="Service not responding",
+            subtitle="Changes are saved but won't take effect until the service starts.",
+        )
+        self._warn.add_css_class("error")
+        self._warn.set_visible(False)
+        action_group.add(self._warn)
+        action = current.get("action", "none")
+        self.combo = combo_row(
+            "Action",
+            list(ACTION_LABELS.values()),
+            self._action_ids.index(action) if action in self._action_ids else 0)
+        self.combo.connect("notify::selected", self._on_action_changed)
+        action_group.add(self.combo)
+        page.add(action_group)
+
+        # Conditional detail fields
+        details = Adw.PreferencesGroup(title="Details")
+
+        self._launch_hint = Adw.ActionRow(
+            title="Launcher note",
+            subtitle="This only sends the launcher key. "
+                     "To open a specific app, select “Launch App…” above.",
+        )
         self._launch_hint.set_visible(False)
-        box.pack_start(self._launch_hint, False, False, 0)
+        details.add(self._launch_hint)
 
-        # Command (mono)
-        self.cmd_row = self._field_row(box, "Command")
-        self.cmd_entry = Gtk.Entry()
+        self.cmd_entry = Adw.EntryRow(title="Command")
         self.cmd_entry.set_text(current.get("command", ""))
-        self.cmd_entry.set_placeholder_text("e.g. playerctl play-pause")
-        self.cmd_entry.connect("changed", lambda *_: self._validate())
-        self.cmd_row.pack_start(self.cmd_entry, False, False, 0)
+        self.cmd_entry.set_tooltip_text("e.g. playerctl play-pause")
+        self.cmd_entry.connect("notify::text", lambda *_args: self._validate())
+        details.add(self.cmd_entry)
 
-        # Shortcut + Capture Keys (tonal)
-        self.sc_row_box = self._field_row(box, "Shortcut")
-        sc_h = Gtk.Box(spacing=8)
-        self.sc_entry = Gtk.Entry()
+        self.sc_entry = Adw.EntryRow(title="Shortcut")
         self.sc_entry.set_text(current.get("shortcut", ""))
-        self.sc_entry.set_placeholder_text("Key combination (e.g. Super+T)")
-        self.sc_entry.connect("changed", lambda *_: self._validate())
-        cap_btn = Gtk.Button(label="Capture Keys")
-        cap_btn.connect("clicked", self._capture)
-        sc_h.pack_start(self.sc_entry, True, True, 0)
-        sc_h.pack_start(cap_btn, False, False, 0)
-        self.sc_row_box.pack_start(sc_h, False, False, 0)
+        self.sc_entry.set_tooltip_text("Key combination (e.g. Super+T)")
+        self.sc_entry.connect("notify::text", lambda *_args: self._validate())
+        capture_btn = Gtk.Button(label="Capture")
+        capture_btn.set_valign(Gtk.Align.CENTER)
+        capture_btn.set_tooltip_text("Capture key combination")
+        capture_btn.connect("clicked", self._capture)
+        self.sc_entry.add_suffix(capture_btn)
+        details.add(self.sc_entry)
 
-        # Application (searchable picker instead of a tiny combo popup)
-        self.app_row = self._field_row(box, "Application")
         self.app_id = current.get("app_id", "") or None
         self.app_name = current.get("app_name", "") or ""
         if self.app_id and not self.app_name:
@@ -81,120 +112,127 @@ class ActionEditor(Gtk.Dialog):
                 if aid == self.app_id:
                     self.app_name = nm
                     break
-        app_h = Gtk.Box(spacing=8)
-        self.app_entry = Gtk.Entry()
-        self.app_entry.set_editable(False)
-        self.app_entry.set_placeholder_text("Select an application…")
-        self.app_entry.set_text(self.app_name or self.app_id or "")
-        if self.app_id:
-            self.app_entry.set_tooltip_text(self.app_id)
+        self.app_row = Adw.ActionRow(
+            title="Application",
+            subtitle=self.app_name or self.app_id or "No application selected",
+        )
         pick_btn = Gtk.Button(label="Select…")
+        pick_btn.set_valign(Gtk.Align.CENTER)
         pick_btn.connect("clicked", self._pick_app)
-        app_h.pack_start(self.app_entry, True, True, 0)
-        app_h.pack_start(pick_btn, False, False, 0)
-        self.app_row.pack_start(app_h, False, False, 0)
+        self.app_row.add_suffix(pick_btn)
+        details.add(self.app_row)
 
-        # Workspace No
-        self.ws_row = self._field_row(box, "Workspace No")
-        self.ws_spin = Gtk.SpinButton()
-        self.ws_spin.set_range(1, 9)
-        self.ws_spin.set_increments(1, 1)
-        self.ws_spin.set_value(current.get("workspace", 1))
-        self.ws_row.pack_start(self.ws_spin, False, False, 0)
+        self.ws_spin = _spin_row("Workspace No", float(current.get("workspace", 1)), 1, 9, 1)
+        details.add(self.ws_spin)
 
-        # inline validation error (reason)
-        self._error = Gtk.Label(xalign=0, wrap=True)
+        self._error = Adw.ActionRow(title="Validation", subtitle="")
+        self._error.add_css_class("error")
         self._error.set_visible(False)
-        box.pack_start(self._error, False, False, 0)
+        details.add(self._error)
+        page.add(details)
 
-        # repeat
-        self.repeat_check = Gtk.CheckButton(label="Repeat while swiping")
-        self.repeat_check.set_active(bool(current.get("repeat")))
-        self.repeat_check.connect("toggled", lambda *_: (self._validate(), self._update_fine_tip()))
-        box.pack_start(self.repeat_check, False, False, 0)
+        # Behavior + fine tuning
+        behavior = Adw.PreferencesGroup(title="Behavior")
+        self.repeat_switch = Adw.SwitchRow(title="Repeat while swiping")
+        self.repeat_switch.set_active(bool(current.get("repeat")))
+        self.repeat_switch.connect(
+            "notify::active", lambda *_args: (self._validate(), self._update_fine_tip()))
+        behavior.add(self.repeat_switch)
 
-        # fine tuning
-        exp = Gtk.Expander(label="Fine tuning")
-        exp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        exp_box.set_margin_top(6)
-        self.gain_row = Gtk.Box(spacing=10)
-        gl = Gtk.Label(label="Gain (sensitivity multiplier)", xalign=0)
-        gl.set_hexpand(True)
-        gl.set_tooltip_text("Multiplies finger travel into value change for volume/brightness. 1.00 = default.")
-        self.gain_spin = Gtk.SpinButton()
-        self.gain_spin.set_range(0.25, 3.0)
-        self.gain_spin.set_increments(0.25, 0.5)
-        self.gain_spin.set_digits(2)
-        self.gain_spin.set_value(float(current.get("gain", 1.0)))
-        self.gain_row.pack_start(gl, True, True, 0)
-        self.gain_row.pack_start(self.gain_spin, False, False, 0)
-        exp_box.pack_start(self.gain_row, False, False, 0)
+        expander = Adw.ExpanderRow(title="Fine tuning")
+        self.gain_spin = _spin_row(
+            "Gain (sensitivity multiplier)", float(current.get("gain", 1.0)), 0.25, 3.0, 0.25)
+        self.gain_spin.set_tooltip_text(
+            "Multiplies finger travel into value change for volume/brightness. 1.00 = default.")
+        expander.add_row(self.gain_spin)
 
-        self.rep_row = Gtk.Box(spacing=10)
-        rl = Gtk.Label(label="Repeat interval (ms, 0 = global)", xalign=0)
-        rl.set_hexpand(True)
-        rl.set_tooltip_text("Minimum time between repeats for this gesture. 0 = global value from Detection Mode.")
-        self.rep_spin = Gtk.SpinButton()
-        self.rep_spin.set_range(0, 500)
-        self.rep_spin.set_increments(10, 50)
-        self.rep_spin.set_value(int(current.get("repeat_ms", 0)))
-        self.rep_spin.connect("value-changed", lambda *_: self._update_fine_tip())
-        self.rep_row.pack_start(rl, True, True, 0)
-        self.rep_row.pack_start(self.rep_spin, False, False, 0)
-        exp_box.pack_start(self.rep_row, False, False, 0)
+        self.rep_spin = _spin_row(
+            "Repeat interval (ms, 0 = global)", float(int(current.get("repeat_ms", 0))), 0, 500, 10)
+        self.rep_spin.set_tooltip_text(
+            "Minimum time between repeats for this gesture. 0 = global value from Detection Mode.")
+        self.rep_spin.connect("notify::value", lambda *_args: self._update_fine_tip())
+        expander.add_row(self.rep_spin)
 
-        self.mode_row = Gtk.Box(spacing=10)
-        ml = Gtk.Label(label="Trigger mode", xalign=0)
-        ml.set_hexpand(True)
-        ml.set_tooltip_text(
-            "Continuous: repeats throughout the swipe. Step by step: once per step distance. "
-            "Once: triggered only once per gesture.")
-        self.mode_combo = Gtk.ComboBoxText()
-        self.mode_combo.append("continuous", "Continuous repeat")
-        self.mode_combo.append("step", "Step by step")
-        self.mode_combo.append("once", "Once per gesture")
-        self.mode_combo.set_active_id(current.get("step_mode", "continuous"))
-        self.mode_combo.connect("changed", lambda *_: (self._update_step_sensitivity(), self._update_fine_tip()))
-        self.mode_row.pack_start(ml, True, True, 0)
-        self.mode_row.pack_start(self.mode_combo, False, False, 0)
-        exp_box.pack_start(self.mode_row, False, False, 0)
+        mode = current.get("step_mode", "continuous")
+        self.mode_combo = combo_row(
+            "Trigger mode",
+            ["Continuous repeat", "Step by step", "Once per gesture"],
+            self._mode_ids.index(mode) if mode in self._mode_ids else 0,
+            subtitle="Continuous: repeats throughout the swipe. "
+                     "Step by step: once per step distance. "
+                     "Once: triggered only once per gesture.")
+        self.mode_combo.connect(
+            "notify::selected",
+            lambda *_args: (self._update_step_sensitivity(), self._update_fine_tip()))
+        expander.add_row(self.mode_combo)
 
-        self.step_row = Gtk.Box(spacing=10)
-        sl = Gtk.Label(label="Step distance (units)", xalign=0)
-        sl.set_hexpand(True)
-        sl.set_tooltip_text("Finger travel required per trigger in step mode (ELAN ≈ 31 units = 1 mm).")
-        self.step_spin = Gtk.SpinButton()
-        self.step_spin.set_range(30, 1000)
-        self.step_spin.set_increments(20, 50)
-        self.step_spin.set_value(int(current.get("step_px", 240)))
-        self.step_spin.connect("value-changed", lambda *_: self._update_fine_tip())
-        self.step_row.pack_start(sl, True, True, 0)
-        self.step_row.pack_start(self.step_spin, False, False, 0)
-        exp_box.pack_start(self.step_row, False, False, 0)
-        self._fine_tip = Gtk.Label(xalign=0, wrap=True)
-        exp_box.pack_start(self._fine_tip, False, False, 0)
-        exp.add(exp_box)
-        box.pack_start(exp, False, False, 0)
+        self.step_spin = _spin_row(
+            "Step distance (units)", float(int(current.get("step_px", 240))), 30, 1000, 20)
+        self.step_spin.set_tooltip_text(
+            "Finger travel required per trigger in step mode (ELAN ≈ 31 units = 1 mm).")
+        self.step_spin.connect("notify::value", lambda *_args: self._update_fine_tip())
+        expander.add_row(self.step_spin)
+
+        self._fine_tip_row = Adw.ActionRow(title="Tip", subtitle="")
+        expander.add_row(self._fine_tip_row)
+        behavior.add(expander)
+        page.add(behavior)
 
         self._field_rows = {
-            "command": self.cmd_row,
-            "shortcut": self.sc_row_box,
+            "command": self.cmd_entry,
+            "shortcut": self.sc_entry,
             "launch": self.app_row,
-            "workspace_goto": self.ws_row,
+            "workspace_goto": self.ws_spin,
         }
-        # Widgets start invisible; dialog.run() only shows the shell, so we
-        # must show_all() ourselves, then re-apply field-row visibility.
-        self.show_all()
+
+        toolbar.set_content(page)
+        self.set_content(toolbar)
+
         self._on_action_changed(self.combo)
         self._check_daemon(parent)
         self._validate()
 
-    def _field_row(self, parent_box, label):
-        vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        lbl = Gtk.Label(label=label, xalign=0)
-        vb.pack_start(lbl, False, False, 0)
-        parent_box.pack_start(vb, False, False, 0)
-        return vb
+    # -- run loop (GTK4 has no Dialog.run) -----------------------------------
+
+    def run(self):
+        self._accepted = False
+        loop = GLib.MainLoop()
+
+        def on_close_request(*_args):
+            if loop.is_running():
+                loop.quit()
+                return True  # keep widgets alive so result_binding() can be read
+            return False
+
+        self.connect("close-request", on_close_request)
+        self.present()
+        loop.run()
+        return self._accepted
+
+    def _on_cancel(self, _btn):
+        self._accepted = False
+        self.close()
+
+    def _on_save(self, _btn):
+        if self._validate():
+            self._accepted = True
+            self.close()
+
+    # -- helpers --------------------------------------------------------------
+
+    def _selected_action(self):
+        ids = getattr(self, "_action_ids", None) or list(ACTION_LABELS)
+        idx = self.combo.get_selected()
+        if idx == INVALID_INDEX or idx >= len(ids):
+            return "none"
+        return ids[idx]
+
+    def _selected_mode(self):
+        ids = getattr(self, "_mode_ids", None) or list(self.MODES)
+        idx = self.mode_combo.get_selected()
+        if idx == INVALID_INDEX or idx >= len(ids):
+            return "continuous"
+        return ids[idx]
 
     def _check_daemon(self, parent):
         ok = False
@@ -206,32 +244,31 @@ class ActionEditor(Gtk.Dialog):
         except Exception:  # noqa: BLE001
             ok = False
         if not ok:
-            self._warn.set_text(
-                "⚠ Service not responding: changes are saved but won't take effect "
-                f"until the service starts. Reason: {_service_reason()}")
+            self._warn.set_subtitle(
+                "Changes are saved but won't take effect until the service starts. "
+                f"Reason: {_service_reason()}")
             self._warn.set_visible(True)
         else:
             self._warn.set_visible(False)
 
-    def _on_action_changed(self, combo):
-        action = combo.get_active_id()
+    def _on_action_changed(self, _row=None, _param=None):
+        action = self._selected_action()
         for act, row in self._field_rows.items():
             row.set_visible(act == action)
-        if hasattr(self, "_launch_hint"):
-            self._launch_hint.set_visible(action == "app_launcher")
+        self._launch_hint.set_visible(action == "app_launcher")
         if action in self.CONTINUOUS:
-            self.repeat_check.set_active(True)
+            self.repeat_switch.set_active(True)
         self.gain_spin.set_sensitive(action in self.CONTINUOUS)
-        self.rep_spin.set_sensitive(self.repeat_check.get_active())
+        self.rep_spin.set_sensitive(self.repeat_switch.get_active())
         self._update_step_sensitivity()
         self._update_fine_tip()
         self._validate()
 
     def _update_fine_tip(self):
-        if not hasattr(self, "_fine_tip"):
+        if not hasattr(self, "_fine_tip_row"):
             return
-        action = self.combo.get_active_id() or "none"
-        mode = self.mode_combo.get_active_id() or "continuous"
+        action = self._selected_action()
+        mode = self._selected_mode()
         tips = []
         if action in self.CONTINUOUS:
             tips.append("Volume/brightness in Continuous mode follows finger position; "
@@ -254,20 +291,21 @@ class ActionEditor(Gtk.Dialog):
             tips.append("Trigger mode decides how often a swipe becomes an action. "
                         "For discrete actions, Step by step or Once gives more control; "
                         "for continuous actions, Continuous is recommended.")
-        if self.repeat_check.get_active() and int(self.rep_spin.get_value()) > 0:
+        if self.repeat_switch.get_active() and int(self.rep_spin.get_value()) > 0:
             tips.append(f"Repeat interval {int(self.rep_spin.get_value())} ms: this gesture triggers at most "
                         "this often.")
-        self._fine_tip.set_text("Tip: " + " ".join(tips))
+        self._fine_tip_row.set_subtitle("Tip: " + " ".join(tips))
 
     def _update_step_sensitivity(self):
-        mode = self.mode_combo.get_active_id() if hasattr(self, "mode_combo") else None
         if hasattr(self, "step_spin"):
-            self.step_spin.set_sensitive(mode == "step")
+            self.step_spin.set_sensitive(self._selected_mode() == "step")
 
     # -- validation with reasons -----------------------------------------
+
     def _validate(self):
-        action = self.combo.get_active_id() or "none"
-        self.rep_spin.set_sensitive(self.repeat_check.get_active())
+        action = self._selected_action()
+        if hasattr(self, "rep_spin") and hasattr(self, "repeat_switch"):
+            self.rep_spin.set_sensitive(self.repeat_switch.get_active())
         reason = None
         if action == "command":
             cmd = self.cmd_entry.get_text().strip()
@@ -300,7 +338,7 @@ class ActionEditor(Gtk.Dialog):
         elif action == "launch" and not getattr(self, "app_id", None):
             reason = "No application selected: use the Select… button to pick one from the list."
         if reason:
-            self._error.set_text("⚠ " + reason)
+            self._error.set_subtitle("⚠ " + reason)
             self._error.set_visible(True)
         else:
             self._error.set_visible(False)
@@ -309,122 +347,162 @@ class ActionEditor(Gtk.Dialog):
         return reason is None
 
     def _capture(self, _btn):
-        dlg = Gtk.Dialog(title="Press a key combination", transient_for=self, flags=0)
-        dlg.add_buttons("_Cancel", Gtk.ResponseType.CANCEL)
-        dlg.set_default_size(360, 80)
-        lbl = Gtk.Label(label="Press the combination you want\n(e.g. Super+T)")
-        dlg.get_content_area().pack_start(lbl, True, True, 12)
-        dlg.show_all()
-        result = {}
-        def on_key(_w, event):
+        dlg = Adw.Window(
+            title="Press a key combination",
+            transient_for=self,
+            modal=True,
+            default_width=360,
+            default_height=160,
+            resizable=False,
+        )
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Gtk.Label(label="Press a key combination\n(e.g. Super+T)"))
+        toolbar.add_top_bar(header)
+        dlg.set_content(toolbar)
+
+        controller = Gtk.EventControllerKey()
+
+        def on_key(_controller, keyval, _keycode, state):
+            if keyval == Gdk.KEY_Escape:
+                dlg.close()
+                return True
             mods = []
-            state = event.state & Gtk.accelerator_get_default_mod_mask()
-            if state & Gdk.ModifierType.CONTROL_MASK:
+            mask = state & (
+                Gdk.ModifierType.CONTROL_MASK
+                | Gdk.ModifierType.ALT_MASK
+                | Gdk.ModifierType.SUPER_MASK
+                | Gdk.ModifierType.SHIFT_MASK
+            )
+            if mask & Gdk.ModifierType.CONTROL_MASK:
                 mods.append("Ctrl")
-            if state & Gdk.ModifierType.MOD1_MASK:
+            if mask & Gdk.ModifierType.ALT_MASK:
                 mods.append("Alt")
-            if state & Gdk.ModifierType.SUPER_MASK:
+            if mask & Gdk.ModifierType.SUPER_MASK:
                 mods.append("Super")
-            if state & Gdk.ModifierType.SHIFT_MASK:
+            if mask & Gdk.ModifierType.SHIFT_MASK:
                 mods.append("Shift")
-            name = Gdk.keyval_name(event.keyval)
+            name = Gdk.keyval_name(keyval)
             if name and name.lower() not in ("control_l", "control_r", "alt_l", "alt_r",
-                                             "super_l", "super_r", "shift_l", "shift_r", "iso_level3_shift"):
-                pretty = {"KP_0": "0", "plus": "plus", "minus": "minus"}
+                                             "super_l", "super_r", "shift_l", "shift_r",
+                                             "iso_level3_shift"):
+                pretty = {"KP_0": "0", "plus": "plus", "minus": "minus", "equal": "equal"}
                 key_name = pretty.get(name, name)
                 if len(key_name) == 1:
                     key_name = key_name.upper()
                 elif key_name.startswith("KP_") and len(key_name) == 4:
                     key_name = key_name[3]
-                result["combo"] = "+".join(mods + [key_name]) if mods else key_name
-                dlg.response(Gtk.ResponseType.OK)
+                combo = "+".join(mods + [key_name]) if mods else key_name
+                self.sc_entry.set_text(combo)
+                dlg.close()
                 return True
             return False
-        dlg.connect("key-press-event", on_key)
-        dlg.run()
-        dlg.destroy()
-        if result.get("combo"):
-            self.sc_entry.set_text(result["combo"])
+
+        controller.connect("key-pressed", on_key)
+        dlg.add_controller(controller)
+        dlg.present()
 
     # -- searchable app picker -------------------------------------------
+
     def _select_app(self, app_id, app_name):
         self.app_id = app_id
         self.app_name = app_name or app_id
-        self.app_entry.set_text(self.app_name)
-        self.app_entry.set_tooltip_text(app_id)
+        self.app_row.set_subtitle(self.app_name)
         self._validate()
 
     def _rebuild_picker_list(self, query):
         lst = self._picker_list
-        for c in lst.get_children():
-            lst.remove(c)
+        child = lst.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            lst.remove(child)
+            child = nxt
         self._picker_displayed = []
         q = (query or "").lower()
         for name, app_id, icon in self._picker_apps:
             if q and q not in name.lower() and q not in app_id.lower():
                 continue
             row = Gtk.ListBoxRow()
-            h = Gtk.Box(spacing=10)
+            h = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            h.set_margin_start(12)
+            h.set_margin_end(12)
+            h.set_margin_top(6)
+            h.set_margin_bottom(6)
             try:
-                img = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG) \
+                img = Gtk.Image.new_from_gicon(icon) \
                     if icon is not None else Gtk.Label(label="•")
+                img.set_pixel_size(32)
             except Exception:  # noqa: BLE001
                 img = Gtk.Label(label="•")
             img.set_size_request(32, 32)
-            h.pack_start(img, False, False, 0)
+            h.append(img)
             vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             nl = Gtk.Label(label=name, xalign=0)
             il = Gtk.Label(label=app_id, xalign=0)
-            vb.pack_start(nl, False, False, 0)
-            vb.pack_start(il, False, False, 0)
-            h.pack_start(vb, True, True, 0)
-            row.add(h)
-            lst.add(row)
+            il.add_css_class("dim-label")
+            vb.append(nl)
+            vb.append(il)
+            h.append(vb)
+            row.set_child(h)
+            lst.append(row)
             self._picker_displayed.append((app_id, name))
-        lst.show_all()
+        lst.show()
 
     def _build_app_picker(self):
-        dlg = Gtk.Dialog(title="Select Application", transient_for=self, flags=0)
-        dlg.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Select", Gtk.ResponseType.OK)
-        dlg.set_default_size(520, 520)
-        box = dlg.get_content_area()
-        box.set_spacing(10)
-        box.set_border_width(16)
-        self._picker_search = Gtk.Entry()
+        dlg = Adw.Window(
+            title="Select Application",
+            transient_for=self,
+            modal=True,
+            default_width=520,
+            default_height=520,
+            resizable=False,
+        )
+        self._picker_window = dlg
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        toolbar.add_top_bar(header)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        content.set_margin_start(12)
+        content.set_margin_end(12)
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+        self._picker_search = Gtk.SearchEntry()
         self._picker_search.set_placeholder_text("Search applications… (e.g. terminal)")
         self._picker_search.connect(
-            "changed", lambda e: self._rebuild_picker_list(e.get_text()))
-        box.pack_start(self._picker_search, False, False, 0)
+            "search-changed", lambda entry: self._rebuild_picker_list(entry.get_text()))
+        content.append(self._picker_search)
+
         scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
         self._picker_list = Gtk.ListBox()
         self._picker_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._picker_list.connect("row-activated", self._on_picker_row_activated)
+        scroll.set_child(self._picker_list)
+        content.append(scroll)
+
+        toolbar.set_content(content)
+        dlg.set_content(toolbar)
         self._picker_apps = list_apps()
         self._rebuild_picker_list("")
-        self._picker_list.connect(
-            "row-activated", lambda *_: dlg.response(Gtk.ResponseType.OK))
-        scroll.add(self._picker_list)
-        box.pack_start(scroll, True, True, 0)
         return dlg
+
+    def _on_picker_row_activated(self, _listbox, row):
+        idx = row.get_index()
+        displayed = getattr(self, "_picker_displayed", [])
+        if 0 <= idx < len(displayed):
+            app_id, name = displayed[idx]
+            self._select_app(app_id, name)
+        if hasattr(self, "_picker_window"):
+            self._picker_window.close()
 
     def _pick_app(self, _btn):
         dlg = self._build_app_picker()
-        dlg.show_all()
+        dlg.present()
         self._picker_search.grab_focus()
-        resp = dlg.run()
-        if resp == Gtk.ResponseType.OK:
-            row = self._picker_list.get_selected_row()
-            if row is not None:
-                idx = row.get_index()
-                displayed = getattr(self, "_picker_displayed", [])
-                if 0 <= idx < len(displayed):
-                    app_id, name = displayed[idx]
-                    self._select_app(app_id, name)
-        dlg.destroy()
 
     def result_binding(self):
-        action = self.combo.get_active_id() or "none"
+        action = self._selected_action()
         binding = {"action": action}
         if action == "command" and self.cmd_entry.get_text().strip():
             binding["command"] = self.cmd_entry.get_text().strip()
@@ -437,20 +515,18 @@ class ActionEditor(Gtk.Dialog):
                     binding["app_name"] = self.app_name
         elif action == "workspace_goto":
             binding["workspace"] = int(self.ws_spin.get_value())
-        if self.repeat_check.get_active() and action != "none":
+        if self.repeat_switch.get_active() and action != "none":
             binding["repeat"] = True
         if action in self.CONTINUOUS:
             gain = float(self.gain_spin.get_value())
             if abs(gain - 1.0) > 1e-9:
                 binding["gain"] = round(gain, 2)
         rep_ms = int(self.rep_spin.get_value())
-        if rep_ms > 0 and self.repeat_check.get_active():
+        if rep_ms > 0 and self.repeat_switch.get_active():
             binding["repeat_ms"] = rep_ms
-        mode = self.mode_combo.get_active_id() or "continuous"
+        mode = self._selected_mode()
         if mode != "continuous":
             binding["step_mode"] = mode
             if mode == "step":
                 binding["step_px"] = int(self.step_spin.get_value())
         return binding
-
-

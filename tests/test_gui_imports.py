@@ -1,4 +1,4 @@
-"""Import tests for the GTK GUI package (skipped when GTK3 is unavailable)."""
+"""Import tests for the GTK4/Libadwaita GUI (skipped when unavailable)."""
 import os
 import sys
 import unittest
@@ -7,13 +7,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 try:
     import gi
-    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    gi.require_version("Gio", "2.0")
     from gi.repository import Gtk
 except Exception:  # noqa: BLE001
     Gtk = None
 
 
-@unittest.skipUnless(Gtk is not None, "GTK3/pygobject unavailable")
+@unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
     def test_gui_modules_import_without_legacy_daemon(self):
         from gestureflow import gui
@@ -36,13 +38,14 @@ class GuiImportTest(unittest.TestCase):
         self.assertIs(editor.os, os)
 
     def _editor_stub(self, action, command="", shortcut=""):
+        from gestureflow.gui.common import ACTION_LABELS
         from gestureflow.gui.editor import ActionEditor
 
         class FakeCombo:
             def __init__(self, value):
-                self._value = value
+                self._value = list(ACTION_LABELS).index(value)
 
-            def get_active_id(self):
+            def get_selected(self):
                 return self._value
 
         class FakeEntry:
@@ -59,12 +62,12 @@ class GuiImportTest(unittest.TestCase):
             def get_active(self):
                 return False
 
-        class FakeLabel:
+        class FakeRow:
             def __init__(self):
-                self.text = ""
+                self.subtitle = ""
 
-            def set_text(self, text):
-                self.text = text
+            def set_subtitle(self, text):
+                self.subtitle = text
 
             def set_visible(self, _value):
                 pass
@@ -74,8 +77,8 @@ class GuiImportTest(unittest.TestCase):
         dlg.cmd_entry = FakeEntry(command)
         dlg.sc_entry = FakeEntry(shortcut)
         dlg.rep_spin = FakeToggle()
-        dlg.repeat_check = FakeToggle()
-        dlg._error = FakeLabel()
+        dlg.repeat_switch = FakeToggle()
+        dlg._error = FakeRow()
         dlg._ok_btn = None
         return dlg
 
@@ -85,12 +88,13 @@ class GuiImportTest(unittest.TestCase):
 
         missing = self._editor_stub("command", command="/nonexistent/gf-missing-bin")
         self.assertFalse(missing._validate())
-        self.assertIn("Command not found", missing._error.text)
+        self.assertIn("Command not found", missing._error.subtitle)
 
     def test_validate_shortcuts_including_plus_minus_keys(self):
         for text in ("Super+T", "Ctrl+Shift+T", "Super+Shift+Left",
                      "Alt+Shift+Tab", "Ctrl+-", "Ctrl++", "Ctrl+minus",
-                     "Ctrl+plus", "Ctrl-A"):
+                     "Ctrl+plus", "Ctrl-A", "Ctrl + -", "Ctrl + +",
+                     "Ctrl + Shift + Left"):
             dlg = self._editor_stub("shortcut", shortcut=text)
             self.assertTrue(dlg._validate(), text)
 

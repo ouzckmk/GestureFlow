@@ -1,17 +1,19 @@
 """Application entry point (python -m gestureflow.gui)."""
 
-from gi.repository import Gtk
+from gi.repository import Adw, Gio
 
 from .window import MainWindow
 
 
+class _GestureFlowApp(Adw.Application):
+    def do_activate(self):
+        win = MainWindow(application=self)
+        win.present()
+
+
 def main():
-    try:
-        Gtk.Window.set_default_icon_name("gestureflow")
-    except Exception:  # noqa: BLE001, S110
-        pass
-    win = MainWindow()
-    win.connect("destroy", Gtk.main_quit)
-    win.show_all()
-    Gtk.main()
-    return 0
+    app = _GestureFlowApp(
+        application_id="io.github.GestureFlow",
+        flags=Gio.ApplicationFlags.FLAGS_NONE,
+    )
+    return app.run([])

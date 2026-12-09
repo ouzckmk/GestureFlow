@@ -67,11 +67,11 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, libgtk-3-0, pulseaudio-utils | pipewire-pulse
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libadwaita-1-0, pulseaudio-utils | pipewire-pulse
 Recommends: brightnessctl
 Homepage: https://github.com/ouzckmk/GestureFlow
 Description: Simple touchpad gestures for Linux
- Low-latency touchpad gesture daemon (Rust) with a GTK3 configurator:
+ Low-latency touchpad gesture daemon (Rust) with a GTK4/Libadwaita configurator:
  2-5 finger swipes, pinches, taps and corner double-taps mapped to
  volume, brightness, window/workspace switching, commands, shortcuts
  and app launches. Developed on Pop!_OS/COSMIC; works on other Linux

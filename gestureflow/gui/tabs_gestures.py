@@ -1,49 +1,53 @@
 """Gestures tab: finger-count pages, directions and corner double-taps."""
 
-from gi.repository import Gtk
+from gi.repository import Adw, Gtk
 
 from ..models import FINGER_COUNTS
-from .common import ACTION_LABELS, _card, _page_title, _service_reason, binding_summary
+from .common import ACTION_LABELS, _service_reason, binding_summary, combo_row
 from .editor import ActionEditor
+
+ACTION_KEYS = list(ACTION_LABELS)
+INVALID_INDEX = 4294967295
 
 
 class GesturesMixin:
     def _build_matrix_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        page.set_margin_start(16); page.set_margin_end(16)
-        page.set_margin_top(14); page.set_margin_bottom(14)
-        page.pack_start(_page_title(
-            "Gestures",
-            "Select the finger count and assign an action to each direction directly from the list."), False, False, 0)
+        page = Adw.PreferencesPage()
 
-        seg_row = Gtk.Box(spacing=8)
+        seg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        seg_box.add_css_class("linked")
         prev = None
         for seg in list(FINGER_COUNTS) + ["corners"]:
-            label = f"{seg} Fingers" if isinstance(seg, int) else "Corners"
+            label = f"{seg}F" if isinstance(seg, int) else "Corners"
             if prev is None:
-                btn = Gtk.RadioButton.new_with_label(None, label)
+                btn = Gtk.ToggleButton(label=label)
             else:
-                btn = Gtk.RadioButton.new_with_label_from_widget(prev, label)
+                btn = Gtk.ToggleButton(label=label, group=prev)
             prev = btn
             btn.connect("toggled", self._on_segment_toggled, seg)
-            seg_row.pack_start(btn, False, False, 0)
+            seg_box.append(btn)
             self._segments[seg] = btn
-        spacer = Gtk.Label(label="")
-        spacer.set_hexpand(True)
-        seg_row.pack_start(spacer, True, True, 0)
-        swap_all = Gtk.Button(label="⇄ Reverse Directions")
-        swap_all.set_tooltip_text("Reverse directions for the selected section")
-        swap_all.connect("clicked", lambda _b: self._on_global_swap())
-        seg_row.pack_start(swap_all, False, False, 0)
-        page.pack_start(seg_row, False, False, 0)
 
-        self.finger_stack = Gtk.Stack()
-        self.finger_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.finger_stack.set_transition_duration(120)
+        top_row = Adw.ActionRow(title="")
+        top_row.add_prefix(seg_box)
+        swap_btn = Gtk.Button(icon_name="object-flip-horizontal-symbolic")
+        swap_btn.set_tooltip_text("Reverse directions for this section")
+        swap_btn.add_css_class("flat")
+        swap_btn.set_valign(Gtk.Align.CENTER)
+        swap_btn.connect("clicked", lambda _b: self._on_global_swap())
+        top_row.add_suffix(swap_btn)
+        top_group = Adw.PreferencesGroup(title="Gestures")
+        top_group.add(top_row)
+        page.add(top_group)
+
+        self._segment_groups = {}
         for n in FINGER_COUNTS:
-            self.finger_stack.add_named(self._build_finger_page(n), f"finger{n}")
-        self.finger_stack.add_named(self._build_corners_page(), "corners")
-        page.pack_start(self.finger_stack, True, True, 0)
+            group = self._build_finger_group(n)
+            self._segment_groups[n] = group
+            page.add(group)
+        corners = self._build_corners_group()
+        self._segment_groups["corners"] = corners
+        page.add(corners)
 
         self._set_segment(FINGER_COUNTS[0])
         self._refresh_cells()
@@ -60,9 +64,8 @@ class GesturesMixin:
         btn = getattr(self, "_segments", {}).get(seg)
         if btn is not None and not btn.get_active():
             btn.set_active(True)
-        if hasattr(self, "finger_stack"):
-            name = f"finger{seg}" if isinstance(seg, int) else "corners"
-            self.finger_stack.set_visible_child_name(name)
+        for seg_key, group in getattr(self, "_segment_groups", {}).items():
+            group.set_visible(seg_key == seg)
         first_key = f"swipe_{seg}_left" if isinstance(seg, int) else "cornerdbl_top_left"
         self._set_selected_key(first_key)
 
@@ -74,143 +77,99 @@ class GesturesMixin:
         else:
             self._swap_row(self._current_finger)
 
-    def _direction_row(self, key, label, arrow):
-        row = Gtk.Box(spacing=8)
-        icon = Gtk.Label(label=arrow)
-        icon.set_size_request(24, -1)
-        row.pack_start(icon, False, False, 0)
+    # -- rows ---------------------------------------------------------------
 
-        name_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        name_box.set_size_request(150, -1)
-        nl = Gtk.Label(label=f"<b>{label}</b>", use_markup=True, xalign=0)
-        kl = Gtk.Label(label=key, xalign=0)
-        name_box.pack_start(nl, False, False, 0)
-        name_box.pack_start(kl, False, False, 0)
-        row.pack_start(name_box, False, False, 0)
+    def _row_subtitle(self, binding):
+        b = binding or {}
+        parts = []
+        if b.get("command"):
+            parts.append(b["command"])
+        if b.get("shortcut"):
+            parts.append(b["shortcut"])
+        if b.get("app_name") or b.get("app_id"):
+            parts.append(b.get("app_name") or b.get("app_id"))
+        if b.get("workspace"):
+            parts.append(f"Workspace {b['workspace']}")
+        if b.get("gain") not in (None, 1.0):
+            parts.append(f"gain {b['gain']}×")
+        if b.get("repeat_ms"):
+            parts.append(f"repeat {b['repeat_ms']} ms")
+        if b.get("step_mode") == "step":
+            parts.append(f"Step {b.get('step_px', 240)}")
+        elif b.get("step_mode") == "once":
+            parts.append("Once")
+        if b.get("repeat"):
+            parts.append("Repeat")
+        return " • ".join(parts)
 
-        combo = Gtk.ComboBoxText()
-        combo.set_hexpand(True)
-        for k, lab in ACTION_LABELS.items():
-            combo.append(k, lab)
-        combo.connect("changed", self._on_row_combo_changed, key)
-        row.pack_start(combo, True, True, 0)
-        self._row_combos[key] = combo
+    def _direction_row(self, key, label):
+        row = combo_row(
+            label, list(ACTION_LABELS.values()), tooltip_text=key)
 
-        chip = Gtk.CheckButton(label="Repeat")
-        chip.set_tooltip_text("Repeat the action while swiping")
-        chip.connect("toggled", self._on_repeat_toggled, key)
-        row.pack_start(chip, False, False, 0)
-        self._row_chips[key] = chip
+        play = Gtk.Button(icon_name="media-playback-start-symbolic")
+        play.add_css_class("flat")
+        play.set_valign(Gtk.Align.CENTER)
+        play.set_tooltip_text(f"Test {key}")
+        play.connect("clicked", self._on_row_test_clicked, key)
+        row.add_suffix(play)
 
-        tune = Gtk.Button(label="Fine tuning")
-        tune.set_tooltip_text("Fine tuning (command, shortcut, gain…)")
+        tune = Gtk.Button(icon_name="emblem-system-symbolic")
+        tune.add_css_class("flat")
+        tune.set_valign(Gtk.Align.CENTER)
+        tune.set_tooltip_text("Fine tuning")
         tune.connect("clicked", self._on_detail_clicked, key)
-        row.pack_start(tune, False, False, 0)
-        self._row_tunes[key] = tune
+        row.add_suffix(tune)
+
+        row.connect("notify::selected", self._on_row_combo_changed, key)
+        self._row_combos[key] = row
         return row
 
-    def _rows_card(self, rows_def):
-        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for i, (key, label, arrow) in enumerate(rows_def):
-            if i > 0:
-                s = Gtk.Separator()
-                s.set_margin_start(12); s.set_margin_end(12)
-                inner.pack_start(s, False, False, 0)
-            inner.pack_start(self._direction_row(key, label, arrow), False, False, 0)
-        return _card(inner)
-
-    def _build_finger_page(self, n):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    def _build_finger_group(self, n):
+        group = Adw.PreferencesGroup(title=f"{n} Fingers")
         rows_def = [
-            (f"swipe_{n}_left", "Left", "←"),
-            (f"swipe_{n}_right", "Right", "→"),
-            (f"swipe_{n}_up", "Up", "↑"),
-            (f"swipe_{n}_down", "Down", "↓"),
-            (f"pinch_{n}_in", "Pinch In", "⤡"),
-            (f"pinch_{n}_out", "Pinch Out", "⤢"),
-            (f"tap_{n}", "Tap", "☝"),
+            (f"swipe_{n}_left", "Swipe Left"),
+            (f"swipe_{n}_right", "Swipe Right"),
+            (f"swipe_{n}_up", "Swipe Up"),
+            (f"swipe_{n}_down", "Swipe Down"),
+            (f"pinch_{n}_in", "Pinch In"),
+            (f"pinch_{n}_out", "Pinch Out"),
+            (f"tap_{n}", "Tap"),
         ]
-        page.pack_start(self._rows_card(rows_def), False, False, 0)
-        return page
+        for key, label in rows_def:
+            group.add(self._direction_row(key, label))
+        return group
 
-    def _build_corners_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        hint = Gtk.Label(
-            label="Double-tap a corner quickly (finger count doesn't matter). "
-                  "A single tap triggers that finger count's normal tap assignment.",
-            xalign=0, wrap=True)
-        page.pack_start(hint, False, False, 0)
+    def _build_corners_group(self):
+        group = Adw.PreferencesGroup(title="Corners")
+        group.set_description(
+            "Double-tap a corner quickly (finger count doesn't matter). "
+            "A single tap triggers that finger count's normal tap assignment.")
         rows_def = [
-            ("cornerdbl_top_left", "Top-Left Corner", "↖"),
-            ("cornerdbl_top_right", "Top-Right Corner", "↗"),
-            ("cornerdbl_bottom_left", "Bottom-Left Corner", "↙"),
-            ("cornerdbl_bottom_right", "Bottom-Right Corner", "↘"),
+            ("cornerdbl_top_left", "Top-Left Corner"),
+            ("cornerdbl_top_right", "Top-Right Corner"),
+            ("cornerdbl_bottom_left", "Bottom-Left Corner"),
+            ("cornerdbl_bottom_right", "Bottom-Right Corner"),
         ]
-        page.pack_start(self._rows_card(rows_def), False, False, 0)
-        return page
+        for key, label in rows_def:
+            group.add(self._direction_row(key, label))
+        return group
 
-    # -- settings page (presets) -------------------------------------------
+    # -- refresh / save -----------------------------------------------------
 
     def _refresh_cells(self):
         bindings = self.cfg.get("bindings") or {}
         self._refreshing = True
         try:
-            for key, combo in getattr(self, "_row_combos", {}).items():
+            for key, row in getattr(self, "_row_combos", {}).items():
                 b = bindings.get(key) or {}
                 target = b.get("action", "none")
-                if combo.get_active_id() != target:
-                    combo.set_active_id(target)
-                chip = self._row_chips.get(key)
-                if chip is not None:
-                    continuous = target in ("volume_up", "volume_down",
-                                            "brightness_up", "brightness_down")
-                    chip.set_active(bool(b.get("repeat")) or continuous)
-                    chip.set_sensitive(not continuous)
-                    chip.set_tooltip_text(
-                        "Repeat is always on for continuous actions" if continuous
-                        else "Repeat the action while swiping")
-                tune = self._row_tunes.get(key)
-                if tune is not None:
-                    parts = []
-                    if b.get("command"):
-                        parts.append(b["command"])
-                    if b.get("shortcut"):
-                        parts.append(b["shortcut"])
-                    if b.get("app_name"):
-                        parts.append(b["app_name"])
-                    if b.get("workspace"):
-                        parts.append(f"Workspace {b['workspace']}")
-                    if b.get("gain") not in (None, 1.0):
-                        parts.append(f"gain {b['gain']}×")
-                    if b.get("repeat_ms"):
-                        parts.append(f"repeat {b['repeat_ms']} ms")
-                    if b.get("step_mode") == "step":
-                        parts.append(f"step {b.get('step_px', 240)}")
-                    elif b.get("step_mode") == "once":
-                        parts.append("once")
-                    tune.set_tooltip_text(
-                        "Fine tuning: " + (" • ".join(parts) if parts else "no details"))
+                idx = ACTION_KEYS.index(target) if target in ACTION_KEYS else 0
+                if row.get_selected() != idx:
+                    row.set_selected(idx)
+                subtitle = self._row_subtitle(b)
+                row.set_subtitle(subtitle)
         finally:
             self._refreshing = False
-
-    def _on_repeat_toggled(self, chip, key):
-        if getattr(self, "_refreshing", False):
-            return
-        self._set_selected_key(key)
-        bindings = dict(self.cfg.get("bindings") or {})
-        binding = dict(bindings.get(key) or {})
-        if not binding.get("action") or binding.get("action") == "none":
-            return
-        if chip.get_active():
-            binding["repeat"] = True
-        else:
-            binding.pop("repeat", None)
-        bindings[key] = binding
-        self.cfg["bindings"] = bindings
-        reloaded = self._save()
-        self.status_label.set_text(
-            f"Saved: {key} repeat={'on' if chip.get_active() else 'off'} "
-            f"({'sent to service' if reloaded else 'NOT sent to service: ' + _service_reason()})")
 
     def _save_binding(self, key, binding):
         bindings = dict(self.cfg.get("bindings") or {})
@@ -222,10 +181,9 @@ class GesturesMixin:
         reloaded = self._save()
         self._refresh_cells()
         if reloaded:
-            self.status_label.set_text(
-                f"Saved: {key} → {binding_summary(binding)} (sent to service)")
+            self._toast(f"Saved: {key} → {binding_summary(binding)} (sent to service)")
         else:
-            self.status_label.set_text(
+            self._toast(
                 f"Saved but not sent to the service ({key}). "
                 f"Reason: {_service_reason()}")
         return reloaded
@@ -236,8 +194,7 @@ class GesturesMixin:
         current = provisional if provisional is not None else \
             dict(bindings.get(key) or {"action": "none"})
         dlg = ActionEditor(self, key, current)
-        resp = dlg.run()
-        if resp == Gtk.ResponseType.OK:
+        if dlg.run():
             binding = dlg.result_binding()
             dlg.destroy()
             self._save_binding(key, binding)
@@ -250,11 +207,22 @@ class GesturesMixin:
         self._set_selected_key(key)
         self._open_editor(key)
 
-    def _on_row_combo_changed(self, combo, key):
+    def _on_row_test_clicked(self, _btn, key):
+        self._set_selected_key(key)
+        if self._dbus_test(key):
+            self._toast(f"Test gesture sent: {key}")
+        else:
+            self._toast(
+                f"Could not send test gesture ({key}). Reason: {_service_reason()}")
+
+    def _on_row_combo_changed(self, row, _param, key):
         if getattr(self, "_refreshing", False):
             return
         self._set_selected_key(key)
-        action = combo.get_active_id() or "none"
+        idx = row.get_selected()
+        if idx == INVALID_INDEX or idx >= len(ACTION_KEYS):
+            return
+        action = ACTION_KEYS[idx]
         bindings = self.cfg.get("bindings") or {}
         existing = dict(bindings.get(key) or {})
         if action in ("command", "shortcut", "launch", "workspace_goto"):
@@ -267,7 +235,7 @@ class GesturesMixin:
             return
         nb = {"action": action}
         if existing.get("repeat") or action in ("volume_up", "volume_down",
-                                                "brightness_up", "brightness_down"):
+                                                 "brightness_up", "brightness_down"):
             nb["repeat"] = True
         if action in ("volume_up", "volume_down", "brightness_up", "brightness_down") \
                 and existing.get("gain") not in (None, 1.0):
@@ -291,7 +259,7 @@ class GesturesMixin:
         self.cfg["bindings"] = bindings
         reloaded = self._save()
         self._refresh_cells()
-        self.status_label.set_text(
+        self._toast(
             f"{msg} "
             f"({'sent to service' if reloaded else 'NOT sent to service: ' + _service_reason()})")
 
@@ -318,7 +286,6 @@ class GesturesMixin:
         self.cfg["bindings"] = bindings
         self._save()
         self._refresh_cells()
-        self.status_label.set_text(
+        self._toast(
             f"{fingers}-finger directions reversed "
             f"(right: {binding_summary(bindings.get(f'swipe_{fingers}_right'))})")
-

@@ -1,71 +1,62 @@
 """Detection Mode tab: response-speed presets and desktop preset."""
 
-from gi.repository import Gtk
+from gi.repository import Adw, Gtk
 
-from .common import PRESETS, _page_title, _service_reason
+from .common import PRESETS, _service_reason, combo_row
+
+DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
+DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
 
 
 class SettingsMixin:
     def _build_settings_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        page.set_margin_start(16); page.set_margin_end(16)
-        page.set_margin_top(14); page.set_margin_bottom(14)
-        page.pack_start(_page_title(
-            "Detection Mode",
-            "Choose the response speed. Each mode sets detection threshold, update step and repeat rate together."), False, False, 0)
+        page = Adw.PreferencesPage()
 
+        speed_group = Adw.PreferencesGroup(title="Response Speed")
         self._preset_radios = {}
         prev = None
         for name in ("hizli", "normal", "yavas"):
             p = PRESETS[name]
-            frame = Gtk.Frame()
+            row = Adw.ActionRow(
+                title=p["label"],
+                subtitle=f"{p['desc']} • {p['summary']}",
+            )
             if prev is None:
-                radio = Gtk.RadioButton.new(None)
+                check = Gtk.CheckButton()
             else:
-                radio = Gtk.RadioButton.new_from_widget(prev)
-            prev = radio
-            vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            t = Gtk.Label(label=f"<b>{p['label']}</b>", use_markup=True, xalign=0)
-            d = Gtk.Label(label=p["desc"], xalign=0, wrap=True)
-            s = Gtk.Label(label=p["summary"], xalign=0)
-            vb.pack_start(t, False, False, 0)
-            vb.pack_start(d, False, False, 0)
-            vb.pack_start(s, False, False, 0)
-            radio.add(vb)
-            radio.connect("toggled", self._on_preset_toggled, name)
-            frame.add(radio)
-            page.pack_start(frame, False, False, 0)
-            self._preset_radios[name] = radio
+                check = Gtk.CheckButton(group=prev)
+            prev = check
+            check.set_valign(Gtk.Align.CENTER)
+            check.connect("toggled", self._on_preset_toggled, name)
+            row.add_prefix(check)
+            if hasattr(row, "set_activatable_widget"):
+                row.set_activatable_widget(check)
+            speed_group.add(row)
+            self._preset_radios[name] = check
 
-        desk_row = Gtk.Box(spacing=10)
-        desk_row.pack_start(Gtk.Label(label="Desktop environment"), False, False, 0)
-        self._desktop_combo = Gtk.ComboBoxText()
-        self._desktop_combo.append("cosmic", "COSMIC")
-        self._desktop_combo.append("gnome", "GNOME")
-        self._desktop_combo.append("kde", "KDE Plasma")
-        self._desktop_combo.set_active_id(self.cfg.get("desktop_preset", "cosmic"))
-        self._desktop_combo.connect("changed", self._on_desktop_changed)
-        self._desktop_combo.set_tooltip_text(
-            "Adjusts window/workspace shortcut combinations for your desktop: "
-            "maximize (COSMIC Super+M, GNOME Super+Up, KDE Super+PageUp), "
-            "minimize and workspace switching keys.")
-        desk_row.pack_start(self._desktop_combo, False, False, 0)
-        page.pack_start(desk_row, False, False, 0)
-
-        self._preset_custom = Gtk.Label(
-            label="Custom thresholds are currently in use (imported profile). Select a mode to return to a preset.",
-            xalign=0, wrap=True)
+        self._preset_custom = Adw.ActionRow(
+            title="Custom thresholds in use",
+            subtitle="Imported profile. Select a mode to return to a preset.",
+        )
         self._preset_custom.set_visible(False)
-        page.pack_start(self._preset_custom, False, False, 0)
+        speed_group.add(self._preset_custom)
+        page.add(speed_group)
 
-        prof = Gtk.Box(spacing=8)
-        export_btn = Gtk.Button(label="Export Profile…")
-        export_btn.connect("clicked", self._on_export)
-        import_btn = Gtk.Button(label="Import Profile…")
-        import_btn.connect("clicked", self._on_import)
-        prof.pack_start(export_btn, False, False, 0)
-        prof.pack_start(import_btn, False, False, 0)
-        page.pack_start(prof, False, False, 0)
+        desk_group = Adw.PreferencesGroup(title="Desktop Environment")
+        current = self.cfg.get("desktop_preset", "cosmic")
+        self._desktop_combo = combo_row(
+            "Desktop Environment",
+            DESKTOP_LABELS,
+            DESKTOP_VALUES.index(current) if current in DESKTOP_VALUES else 0,
+            subtitle="Window / workspace shortcut combinations",
+            tooltip_text=(
+                "Adjusts window/workspace shortcut combinations for your desktop: "
+                "maximize (COSMIC Super+M, GNOME Super+Up, KDE Super+PageUp), "
+                "minimize and workspace switching keys."))
+        self._desktop_combo.connect("notify::selected", self._on_desktop_changed)
+        desk_group.add(self._desktop_combo)
+        page.add(desk_group)
+
         self._refresh_presets()
         return page
 
@@ -93,16 +84,22 @@ class SettingsMixin:
         if radio.get_active() and not getattr(self, "_preset_refreshing", False):
             self._on_preset_clicked(None, name)
 
-    def _on_desktop_changed(self, combo):
-        name = combo.get_active_id() or "cosmic"
+    def _on_desktop_changed(self, combo, _param=None):
+        if getattr(self, "_desktop_refreshing", False):
+            return
+        idx = combo.get_selected()
+        if idx == 4294967295 or idx >= len(DESKTOP_VALUES):
+            return
+        name = DESKTOP_VALUES[idx]
+        if name == self.cfg.get("desktop_preset", "cosmic"):
+            return
         self.cfg["desktop_preset"] = name
         reloaded = self._save()
         labels = {"cosmic": "COSMIC", "gnome": "GNOME", "kde": "KDE Plasma"}
         if reloaded:
-            self.status_label.set_text(
-                f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
+            self._toast(f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
         else:
-            self.status_label.set_text(
+            self._toast(
                 f"Desktop preset saved but not sent to the service. Reason: {_service_reason()}")
 
     def _on_preset_clicked(self, _btn, name):
@@ -114,10 +111,7 @@ class SettingsMixin:
         reloaded = self._save()
         self._refresh_presets()
         if reloaded:
-            self.status_label.set_text(f"Detection mode applied: {p['label']} (sent to service)")
+            self._toast(f"Detection mode applied: {p['label']} (sent to service)")
         else:
-            self.status_label.set_text(
+            self._toast(
                 f"Mode saved but not sent to the service. Reason: {_service_reason()}")
-
-    # -- service page --------------------------------------------------------
-

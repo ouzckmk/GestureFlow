@@ -2,27 +2,30 @@
   <img src="data/gestureflow.svg" alt="GestureFlow logo" width="72">
 </p>
 
-# GestureFlow
+<h1 align="center">GestureFlow</h1>
 
-[![CI](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/ouzckmk/GestureFlow)](https://github.com/ouzckmk/GestureFlow/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">Simple touchpad gestures for Linux — volume, brightness, windows and more.</p>
 
-Simple touchpad gestures for Linux — volume, brightness, windows and more.
+<p align="center">
+  <a href="https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml"><img src="https://github.com/ouzckmk/GestureFlow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ouzckmk/GestureFlow/releases/latest"><img src="https://img.shields.io/github/v/release/ouzckmk/GestureFlow" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+</p>
 
 > **Beta:** Developed and tested on Pop!_OS 26.04 (COSMIC) with an ELAN
 > touchpad. Reports from other distros/desktops/touchpads are welcome
 > (please include `libinput list-devices`).
 
-## Screenshots
-
 ![Gestures tab](docs/assets/settings-gestures.png)
+
+<details>
+<summary>More screenshots</summary>
 
 ![Detection Mode tab](docs/assets/settings-detection.png)
 
 ![Service Status tab](docs/assets/settings-service.png)
 
-![Switching finger counts and corners](docs/assets/demo.gif)
+</details>
 
 ## Features
 
@@ -33,7 +36,8 @@ Simple touchpad gestures for Linux — volume, brightness, windows and more.
 - Precise stepping for app/workspace switching, adjustable per gesture
 - Response presets (Very Fast / Normal / Slow) and desktop presets
   for COSMIC, GNOME and KDE Plasma
-- Lightweight Rust daemon (~5 MB RAM at idle); settings apply instantly
+- Lightweight Rust daemon (~5 MB RAM) with a compact GTK4/Libadwaita
+  settings app; changes apply instantly
 
 ## Default gestures
 
@@ -79,19 +83,24 @@ cd GestureFlow/packaging/aur && makepkg -si
 
 ```bash
 # Ubuntu / Pop!_OS
-sudo apt install python3-gi gir1.2-gtk-3.0 pulseaudio-utils brightnessctl cargo
-# Fedora:  sudo dnf install python3-gobject pulseaudio-utils brightnessctl cargo
-# Arch:    sudo pacman -S python-gobject pulseaudio-utils brightnessctl cargo
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 pulseaudio-utils brightnessctl cargo
+# Fedora:  sudo dnf install python3-gobject gtk4 libadwaita pulseaudio-utils brightnessctl cargo
+# Arch:    sudo pacman -S python-gobject gtk4 libadwaita pulseaudio-utils brightnessctl cargo
 
 git clone https://github.com/ouzckmk/GestureFlow.git && cd GestureFlow
 ./install.sh
 ```
 
-After a package install, enable the service with
-`systemctl --user enable --now gestureflow`. Your user also needs to be in
-the `input` group (`sudo usermod -aG input $USER`), followed by logging out
-and back in. If `/dev/uinput` is not writable after a source install, install
-the bundled udev rule from `data/99-gestureflow.rules` and reload udev. Then
+After a package install:
+
+```bash
+sudo usermod -aG input $USER
+systemctl --user enable --now gestureflow
+# then log out and back in
+```
+
+If `/dev/uinput` is not writable after a source install, install the
+bundled udev rule from `data/99-gestureflow.rules` and reload udev. Then
 open **GestureFlow** from your app menu (or run `gestureflow-gui`).
 
 ## Security & Permissions

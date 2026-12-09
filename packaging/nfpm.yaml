@@ -5,14 +5,15 @@ version: "${VERSION}"
 maintainer: "Oğuzhan Çakmak <ouzckmk06@gmail.com>"
 description: |
   Simple touchpad gestures for Linux — volume, brightness, windows and more.
-  Low-latency touchpad gesture daemon (Rust) with a GTK3 configurator:
+  Low-latency touchpad gesture daemon (Rust) with a GTK4/Libadwaita configurator:
   2-5 finger swipes, pinches, taps and corner double-taps.
 homepage: "https://github.com/ouzckmk/GestureFlow"
 license: "MIT"
 depends:
   - python3
   - python3-gobject
-  - gtk3
+  - gtk4
+  - libadwaita
 recommends:
   - pulseaudio-utils
   - brightnessctl

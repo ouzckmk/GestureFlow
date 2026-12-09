@@ -1,7 +1,7 @@
 """Shared constants and helpers for the GestureFlow GUI."""
 import subprocess
 
-from gi.repository import Gio, Gtk
+from gi.repository import Adw, Gio, Gtk
 
 APP_NAME = "GestureFlow"
 DBUS_NAME = "io.github.GestureFlow.Daemon"
@@ -37,6 +37,24 @@ COLUMNS = [
     ("Left", "left"), ("Right", "right"), ("Up", "up"), ("Down", "down"),
     ("Pinch In", "pinch_in"), ("Pinch Out", "pinch_out"), ("Tap", "tap"),
 ]
+
+
+def combo_row(title, values, selected=0, subtitle="", tooltip_text=None):
+    """Adw.ComboRow over a Gtk.StringList with a string expression.
+
+    Model and expression must be attached (in this order) for the selected
+    item's text to render in the closed row.
+    """
+    row = Adw.ComboRow(title=title)
+    if tooltip_text:
+        row.set_tooltip_text(tooltip_text)
+    row.set_model(Gtk.StringList.new(list(values)))
+    row.set_expression(
+        Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+    if subtitle:
+        row.set_subtitle(subtitle)
+    row.set_selected(selected)
+    return row
 
 # Material 3 default light tokens
 PRESETS = {
@@ -117,16 +135,13 @@ def _page_title(title, subtitle):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     t = Gtk.Label(label=f"<big><b>{title}</b></big>", use_markup=True, xalign=0)
     s = Gtk.Label(label=subtitle, xalign=0, wrap=True)
-    box.pack_start(t, False, False, 0)
-    box.pack_start(s, False, False, 0)
+    box.append(t)
+    box.append(s)
     return box
 
 def _card(child):
     frame = Gtk.Frame()
-    frame.set_shadow_type(Gtk.ShadowType.NONE)
-    child.set_margin_start(12); child.set_margin_end(12)
-    child.set_margin_top(10); child.set_margin_bottom(10)
-    frame.add(child)
+    frame.set_child(child)
     return frame
 
 def _service_reason():

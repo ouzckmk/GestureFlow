@@ -2,61 +2,98 @@
 
 import json
 
-from gi.repository import Gio, Gtk
+from gi.repository import Adw, Gio, Gtk
 
-from .common import _card, _page_title, _service_reason
+from .common import _service_reason
 
 
 class ServiceMixin:
     def _build_service_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        page.set_margin_start(16); page.set_margin_end(16)
-        page.set_margin_top(14); page.set_margin_bottom(14)
-        page.pack_start(_page_title(
-            "Service Status",
-            "Background service: systemctl --user status gestureflow • "
-            "logs: journalctl --user -u gestureflow -f"), False, False, 0)
-        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.service_label = Gtk.Label(label="Querying service status…", xalign=0)
-        self.service_label.set_line_wrap(True)
-        inner.pack_start(self.service_label, False, False, 0)
-        btn = Gtk.Button(label="Refresh Status")
-        btn.connect("clicked", lambda *_: self._refresh_status())
-        inner.pack_start(btn, False, False, 0)
-        page.pack_start(_card(inner), False, False, 0)
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(title="Daemon Status")
+
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic")
+        refresh.add_css_class("flat")
+        refresh.set_valign(Gtk.Align.CENTER)
+        refresh.set_tooltip_text("Refresh Status")
+        refresh.connect("clicked", lambda *_: self._refresh_status())
+        group.set_header_suffix(refresh)
+
+        self._svc_rows = {}
+        for title in ("Status", "Device", "Uptime & RAM",
+                      "Recognized / Dispatched", "Last / Max Latency",
+                      "Assigned Gestures"):
+            row = Adw.ActionRow()
+            if hasattr(row, "set_use_markup"):
+                row.set_use_markup(False)
+            row.set_title(title)
+            row.add_css_class("property")
+            value = Gtk.Label(label="-", xalign=1)
+            value.add_css_class("dim-label")
+            value.add_css_class("numeric")
+            value.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(value)
+            group.add(row)
+            self._svc_rows[title] = value
+
+        self._svc_diag_row = Adw.ActionRow(title="Diagnostics")
+        self._svc_diag_row.set_visible(False)
+        group.add(self._svc_diag_row)
+
+        page.add(group)
         return page
 
-    # -- rows / bindings ----------------------------------------------------
+    def _set_svc(self, title, value):
+        label = getattr(self, "_svc_rows", {}).get(title)
+        if label is not None:
+            label.set_text(str(value))
 
     def _refresh_status(self):
         proxy = self._proxy()
-        text = "Service is not running (start it with: systemctl --user start gestureflow)."
+        data = None
         if proxy is not None:
             try:
                 res = proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 800, None)
                 data = json.loads(res.get_child_value(0).get_string())
-                text = (
-                    f"Status: {'Enabled' if data.get('enabled') else 'Disabled'}\n"
-                    f"Device: {data.get('device_name') or '-'} @ {data.get('device_path') or '-'}\n"
-                    f"Uptime: {data.get('uptime_s')} s • RAM: {round((data.get('rss_kb') or 0)/1024, 1)} MB\n"
-                    f"Recognized gestures: {data.get('recognized')} • Actions triggered: {data.get('dispatched')}\n"
-                    f"Last action latency: {data.get('last_dispatch_ms')} ms (max {data.get('max_dispatch_ms')} ms)\n"
-                    f"Assigned gestures: {data.get('bindings')}"
-                )
-            except Exception:  # noqa: BLE001, S110
-                pass
-            else:
+            except Exception:  # noqa: BLE001
+                data = None
+
+        if data is not None:
+            self._set_svc("Status", "Enabled" if data.get("enabled") else "Disabled")
+            device = data.get("device_name") or "-"
+            if data.get("device_path"):
+                device += f" @ {data.get('device_path')}"
+            self._set_svc("Device", device)
+            ram = round((data.get("rss_kb") or 0) / 1024, 1)
+            self._set_svc("Uptime & RAM", f"{data.get('uptime_s')} s • {ram} MB")
+            self._set_svc(
+                "Recognized / Dispatched",
+                f"{data.get('recognized')} • {data.get('dispatched')}")
+            self._set_svc(
+                "Last / Max Latency",
+                f"{data.get('last_dispatch_ms')} ms (max {data.get('max_dispatch_ms')} ms)")
+            self._set_svc("Assigned Gestures", data.get("bindings"))
+            if hasattr(self, "_svc_diag_row"):
                 if not data.get("device_path"):
-                    text += ("\nReason: touchpad not found — connect the device if needed; "
-                             "if the problem persists, check your touchpad's "
-                             "'input' group membership (groups command).")
-        if text.startswith("Service is not running"):
-            text += f"\nReason: {_service_reason()}"
-        if hasattr(self, "service_label"):
-            self.service_label.set_text(text)
-        return text
+                    self._svc_diag_row.set_subtitle(
+                        "Touchpad not found — connect the device if needed; "
+                        "check your touchpad's 'input' group membership (groups command).")
+                    self._svc_diag_row.set_visible(True)
+                else:
+                    self._svc_diag_row.set_visible(False)
+            return "Enabled" if data.get("enabled") else "Disabled"
+
+        self._set_svc("Status", "Not running")
+        for title in ("Device", "Uptime & RAM", "Recognized / Dispatched",
+                      "Last / Max Latency", "Assigned Gestures"):
+            self._set_svc(title, "-")
+        if hasattr(self, "_svc_diag_row"):
+            self._svc_diag_row.set_subtitle(
+                f"Service is not running (start it with: "
+                f"systemctl --user start gestureflow). {_service_reason()}")
+            self._svc_diag_row.set_visible(True)
+        return "Service is not running"
 
     def _refresh_status_cb(self):
         self._refresh_status()
         return True
-
