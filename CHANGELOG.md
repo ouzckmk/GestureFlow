@@ -5,6 +5,58 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-09
+
+### Added
+
+- First-run setup/health banner: warns about missing `input` group
+  membership (with copyable fix command), non-writable `/dev/uinput`,
+  or a stopped service (with a one-click async Start Service button).
+- **Exclusive Touchpad Grab** toggle in the Detection tab: turn it off
+  for passive mode; the daemon restarts its device session live on
+  reload when the grab setting changes, no service restart required.
+- Live **Last Gesture** readout: the daemon tracks the most recent
+  dispatched gesture (`last_gesture` in D-Bus `GetStatus`) and the
+  Service tab shows it human-readable (e.g. “4F Swipe Right → Volume
+  Up”) for live gesture testing.
+- Native GNOME and KDE Plasma D-Bus brightness backends ahead of the
+  `brightnessctl`/sysfs fallbacks, each with proxy caching and backoff.
+
+### Changed
+
+- Safer default for `tap_2`: now unbound (`none`) so 2-finger taps do
+  not conflict with desktop right-click out of the box; existing user
+  configs keep their saved `tap_2` binding unchanged.
+- Profile import is safer: a missing `bindings` key keeps the current
+  defaults (explicit `{}` still clears), non-object profile roots are
+  rejected, and binding changes/command actions require explicit
+  confirmation before anything is applied.
+
+### Fixed
+
+- Action changes no longer carry the previous action’s repeat/gain/step
+  settings into the new binding (in both the quick-select and editor
+  paths), and `window_close` fires at most once per physical gesture —
+  one swipe can no longer close multiple windows.
+- `TestGesture` now shares the physical path’s gating rules
+  (enabled/repeat/`once`/`step`/`repeat_ms`) with isolated state,
+  reports success only when an action was actually accepted and
+  dispatched, and the GUI distinguishes daemon rejection from
+  connection failure and asks before side-effecting tests.
+- Tap-triggered app switching releases Alt/Shift within the same
+  dispatch; disabling gestures, changing bindings mid-gesture, or
+  disconnecting the device cancels the active gesture immediately and
+  stale queued events are generation-gated out, so keys never stick.
+- One-shot volume/brightness (tap or `once` mode) now performs the
+  discrete step action instead of computing a zero delta.
+- Device hangup detection now triggers on any single error flag
+  (`intersects`), `SYN_DROPPED` resyncs cleanly, stale device info is
+  cleared from status on disconnect, and corrupt config reloads keep
+  the last valid in-memory configuration instead of resetting to
+  defaults.
+- GTK4 polish: capture dialog heading, clipboard and async subprocess
+  fixes, and KDE brightness uses the native OSD.
+
 ## [1.4.0] - 2026-12-09
 
 ### Added

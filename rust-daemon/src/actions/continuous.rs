@@ -50,6 +50,19 @@ pub(super) struct ContState {
     vel_units: f64,
 }
 
+pub(super) fn is_one_shot(phase: &str, step_mode: &str) -> bool {
+    phase == "tap" || step_mode == "once"
+}
+
+pub(super) fn discrete_step_method(family: &str, sign: i32) -> &'static str {
+    match (family, sign) {
+        ("volume", 1) => "VolumeUp",
+        ("volume", _) => "VolumeDown",
+        ("brightness", 1) => "IncreaseDisplayBrightness",
+        _ => "DecreaseDisplayBrightness",
+    }
+}
+
 pub(super) fn rubber_clamp(value: f64, max_u: f64) -> f64 {
     let limit = max_u * 0.06;
     let stiffness = 0.6;
@@ -123,7 +136,15 @@ impl Executor {
         sign: i32,
         event: &GestureEvent,
         gain: f64,
+        step_mode: &str,
     ) -> bool {
+        // One-shot contexts (a tap with zero travel, or a binding in
+        // "once" trigger mode where only the start event is accepted)
+        // would compute a zero delta in the continuous scrubber; use
+        // the discrete step actions instead so they actually take effect.
+        if is_one_shot(&event.phase, step_mode) {
+            return self.call_daemon(discrete_step_method(family, sign)).await;
+        }
         let (max_u, mut scale) = if family == "volume" {
             (
                 65536.0,
@@ -170,13 +191,7 @@ impl Executor {
                     self.read_brightness_pct().await
                 };
                 let Some(baseline) = baseline else {
-                    let method = match (family, sign) {
-                        ("volume", 1) => "VolumeUp",
-                        ("volume", _) => "VolumeDown",
-                        ("brightness", 1) => "IncreaseDisplayBrightness",
-                        _ => "DecreaseDisplayBrightness",
-                    };
-                    return self.call_daemon(method).await;
+                    return self.call_daemon(discrete_step_method(family, sign)).await;
                 };
                 self.cancel_inertia();
                 *self.cont.lock().unwrap() = Some(ContState {
@@ -374,7 +389,7 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
 
 #[cfg(test)]
 mod tests {
-    use super::{cosmic_disabled, rubber_clamp};
+    use super::{cosmic_disabled, discrete_step_method, is_one_shot, rubber_clamp};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -395,6 +410,24 @@ mod tests {
         assert!(
             far_below < below && far_below > -6.0,
             "far_below={far_below}"
+        );
+    }
+
+    #[test]
+    fn one_shot_detection_and_discrete_methods() {
+        assert!(is_one_shot("tap", "continuous"));
+        assert!(is_one_shot("start", "once"));
+        assert!(!is_one_shot("start", "continuous"));
+        assert!(!is_one_shot("repeat", "step"));
+        assert_eq!(discrete_step_method("volume", 1), "VolumeUp");
+        assert_eq!(discrete_step_method("volume", -1), "VolumeDown");
+        assert_eq!(
+            discrete_step_method("brightness", 1),
+            "IncreaseDisplayBrightness"
+        );
+        assert_eq!(
+            discrete_step_method("brightness", -1),
+            "DecreaseDisplayBrightness"
         );
     }
 

@@ -8,9 +8,11 @@ mod recognizer;
 
 use actions::Executor;
 use config::{load_config, parse_gesture_key, Binding, Config};
-use recognizer::{GestureEvent, Recognizer, ABS_MT_SLOT, ABS_MT_TRACKING_ID, EV_SYN, SYN_REPORT};
+use recognizer::{
+    GestureEvent, Recognizer, ABS_MT_SLOT, ABS_MT_TRACKING_ID, EV_SYN, SYN_DROPPED, SYN_REPORT,
+};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -88,6 +90,32 @@ fn grab_wanted(cfg: &Config) -> bool {
 
 fn grab_changed(active_want_grab: bool, cfg: &Config) -> bool {
     grab_wanted(cfg) != active_want_grab
+}
+
+/// Strict live-reload load: returns None (keeping the previous in-memory
+/// config) when the file cannot be read or parsed, instead of silently
+/// resetting to defaults. Startup still uses load_config's defaults.
+fn load_config_strict(path: &Path) -> Option<Config> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            log(&format!(
+                "config reload failed (keeping previous config): cannot read {}: {e}",
+                path.display()
+            ));
+            return None;
+        }
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(v) => Some(crate::config::merge_config(&v)),
+        Err(e) => {
+            log(&format!(
+                "config reload failed (keeping previous config): cannot parse {}: {e}",
+                path.display()
+            ));
+            None
+        }
+    }
 }
 
 fn rss_kb() -> u64 {
@@ -653,6 +681,7 @@ fn device_loop(
         nix::poll::PollFlags::POLLIN,
     )];
     let mut read_buf = vec![0u8; 65536];
+    let mut dropping = false;
 
     loop {
         // config reload: mtime change or explicit request via D-Bus
@@ -662,53 +691,54 @@ fn device_loop(
         let reload_flag = shared.reload_requested.swap(false, Ordering::Relaxed);
         if reload_flag || mtime_now != config_mtime {
             config_mtime = mtime_now;
-            let mut nc = load_config(&shared.config_path);
-            dims.apply_to(&mut nc.recognizer);
-            recognizer.update_config(nc.recognizer);
-            shared.executor.set_desktop(nc.desktop_preset.clone());
-            let grab_now = grab_wanted(&nc);
-            // If the reload disables gestures or changes/removes the
-            // in-flight gesture's binding, cancel it right away (held
-            // keys released, queued stale events generation-gated out)
-            // instead of waiting for a next gesture.
-            let gesture_broken = !nc.enabled
-                || match (&st.gate.active_key, &st.gate.active_action) {
-                    (Some(k), Some(a)) => match nc.bindings.get(k) {
-                        Some(b) => &b.action != a || b.action == "none",
-                        None => true,
-                    },
-                    _ => false,
-                };
-            *shared.cfg.write().unwrap() = nc;
-            shared.executor.reset_cont();
-            log("config reloaded");
-            if gesture_broken {
-                shared.executor.cancel_active_gesture();
-                shared.physical_active.store(false, Ordering::Relaxed);
-                st.gate.active_key = None;
-                st.gate.active_action = None;
-                log("active gesture cancelled by config reload");
-            }
-            if grab_changed(want_grab, &shared.cfg.read().unwrap()) {
-                log(&format!(
-                    "device.grab changed ({want_grab} -> {grab_now}); restarting device session"
-                ));
-                if st.mode == FrameMode::Buffer {
-                    let buf = std::mem::take(&mut st.buffer);
-                    if let Some(v) = virt.as_mut() {
-                        for f in &buf {
-                            write_frame(v, f);
+            if let Some(mut nc) = load_config_strict(&shared.config_path) {
+                dims.apply_to(&mut nc.recognizer);
+                recognizer.update_config(nc.recognizer);
+                shared.executor.set_desktop(nc.desktop_preset.clone());
+                let grab_now = grab_wanted(&nc);
+                // If the reload disables gestures or changes/removes the
+                // in-flight gesture's binding, cancel it right away (held
+                // keys released, queued stale events generation-gated out)
+                // instead of waiting for a next gesture.
+                let gesture_broken = !nc.enabled
+                    || match (&st.gate.active_key, &st.gate.active_action) {
+                        (Some(k), Some(a)) => match nc.bindings.get(k) {
+                            Some(b) => &b.action != a || b.action == "none",
+                            None => true,
+                        },
+                        _ => false,
+                    };
+                *shared.cfg.write().unwrap() = nc;
+                shared.executor.reset_cont();
+                log("config reloaded");
+                if gesture_broken {
+                    shared.executor.cancel_active_gesture();
+                    shared.physical_active.store(false, Ordering::Relaxed);
+                    st.gate.active_key = None;
+                    st.gate.active_action = None;
+                    log("active gesture cancelled by config reload");
+                }
+                if grab_changed(want_grab, &shared.cfg.read().unwrap()) {
+                    log(&format!(
+                        "device.grab changed ({want_grab} -> {grab_now}); restarting device session"
+                    ));
+                    if st.mode == FrameMode::Buffer {
+                        let buf = std::mem::take(&mut st.buffer);
+                        if let Some(v) = virt.as_mut() {
+                            for f in &buf {
+                                write_frame(v, f);
+                            }
                         }
                     }
+                    if let Some(v) = virt.as_mut() {
+                        release_all_virtual(v);
+                    }
+                    shared.executor.cancel_active_gesture();
+                    if virt.is_some() {
+                        let _ = dev.ungrab();
+                    }
+                    return;
                 }
-                if let Some(v) = virt.as_mut() {
-                    release_all_virtual(v);
-                }
-                shared.executor.cancel_active_gesture();
-                if virt.is_some() {
-                    let _ = dev.ungrab();
-                }
-                return;
             }
         }
 
@@ -751,7 +781,7 @@ fn device_loop(
             continue;
         }
         if let Some(rev) = pollfds[0].revents() {
-            if rev.contains(
+            if rev.intersects(
                 nix::poll::PollFlags::POLLHUP
                     | nix::poll::PollFlags::POLLERR
                     | nix::poll::PollFlags::POLLNVAL,
@@ -782,6 +812,28 @@ fn device_loop(
                         let v =
                             i32::from_le_bytes(read_buf[off + 20..off + 24].try_into().unwrap());
                         let ts = sec as f64 * 1000.0 + usec as f64 / 1000.0;
+                        if t == EV_SYN && c == SYN_DROPPED {
+                            shared.executor.cancel_active_gesture();
+                            recognizer.reset();
+                            st.pending.clear();
+                            st.buffer.clear();
+                            st.mode = FrameMode::Forward;
+                            *shared.frame_mode.lock().unwrap() = "forward".to_string();
+                            st.gate.active_key = None;
+                            st.gate.active_action = None;
+                            shared.physical_active.store(false, Ordering::Relaxed);
+                            dropping = true;
+                            log("SYN_DROPPED: dropped partial frame, resyncing at next SYN_REPORT");
+                            off += 24;
+                            continue;
+                        }
+                        if dropping {
+                            if t == EV_SYN && c == SYN_REPORT {
+                                dropping = false;
+                            }
+                            off += 24;
+                            continue;
+                        }
                         st.pending.push(RawEv { t, c, v, ts });
                         if t == EV_SYN && c == SYN_REPORT {
                             let frame = std::mem::take(&mut st.pending);
@@ -1047,6 +1099,12 @@ async fn main() {
         let forced0 = forced_device.clone();
         std::thread::spawn(move || loop {
             let (dev_path, mut dev) = loop {
+                if shared2.reload_requested.swap(false, Ordering::Relaxed) {
+                    if let Some(nc) = load_config_strict(&shared2.config_path) {
+                        *shared2.cfg.write().unwrap() = nc;
+                        log("config reloaded (no device connected)");
+                    }
+                }
                 let cfg_now = shared2.cfg.read().unwrap().clone();
                 let forced = forced0.clone().or_else(|| cfg_now.device.path.clone());
                 match find_touchpad(&cfg_now, forced.as_deref()) {
@@ -1107,6 +1165,8 @@ async fn main() {
             );
             shared2.executor.cancel_active_gesture();
             shared2.physical_active.store(false, Ordering::Relaxed);
+            *shared2.device_path.lock().unwrap() = None;
+            *shared2.device_name.lock().unwrap() = None;
             log("device session ended (suspend/disconnect?); rescanning in 2s");
             std::thread::sleep(std::time::Duration::from_secs(2));
         });
@@ -1234,6 +1294,26 @@ mod status_tests {
         cfg.device.virtual_forward = false;
         assert!(!grab_wanted(&cfg));
         assert!(grab_changed(true, &cfg));
+    }
+
+    #[test]
+    fn strict_load_rejects_corrupt_and_missing_files() {
+        let dir = std::env::temp_dir();
+        let bad = dir.join("gestureflow-test-corrupt.json");
+        std::fs::write(&bad, "{not json").unwrap();
+        assert!(load_config_strict(&bad).is_none());
+        let missing = dir.join("gestureflow-test-missing.json");
+        assert!(load_config_strict(&missing).is_none());
+        let good = dir.join("gestureflow-test-good.json");
+        std::fs::write(&good, r#"{"enabled": false}"#).unwrap();
+        let cfg = load_config_strict(&good).expect("valid config loads");
+        assert!(!cfg.enabled);
+        assert_eq!(
+            cfg.bindings.get("tap_2").map(|b| b.action.as_str()),
+            Some("none")
+        );
+        let _ = std::fs::remove_file(&bad);
+        let _ = std::fs::remove_file(&good);
     }
 
     #[tokio::test]

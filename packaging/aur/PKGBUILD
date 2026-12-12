@@ -1,6 +1,6 @@
 # Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
 pkgname=gestureflow
-pkgver=1.4.0
+pkgver=1.4.1
 pkgrel=1
 pkgdesc="Simple touchpad gestures for Linux — volume, brightness, windows and more"
 arch=('x86_64')

@@ -107,7 +107,7 @@ def merge_config(raw):
         for k, v in rec.items():
             if k in DEFAULT_RECOGNIZER and isinstance(v, (int, float)) and not isinstance(v, bool):
                 cfg["recognizer"][k] = v
-    binds = raw.get("bindings") or {}
+    binds = raw.get("bindings")
     if isinstance(binds, dict):
         validated = {}
         for key, val in binds.items():
@@ -117,7 +117,7 @@ def merge_config(raw):
             if action not in ACTION_TYPES:
                 continue
             entry = {"action": action}
-            if val.get("repeat"):
+            if val.get("repeat") is True:
                 entry["repeat"] = True
             for opt in ("command", "shortcut", "app_id", "app_name"):
                 if isinstance(val.get(opt), str) and val[opt]:

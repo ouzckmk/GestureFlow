@@ -79,6 +79,8 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
 
         gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
         self.assertIn("Adw.AlertDialog", gestures_src)
+        self.assertIn('heading="Run test gesture?"', gestures_src)
+        self.assertNotIn('title="Run test gesture?"', gestures_src)
         self.assertIn("Run Test", gestures_src)
         self.assertIn("result is False", gestures_src)
         self.assertIn("preserved_extras", gestures_src)
@@ -122,6 +124,27 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(
             _human_gesture("cornerdbl_top_left -> window_close"),
             "Corner Double-Tap Top-Left → Close Window")
+
+    def test_import_plan_summary_and_confirmation(self):
+        from gestureflow.gui.window import _import_plan
+
+        current = {"bindings": {
+            "tap_2": {"action": "none"},
+            "tap_3": {"action": "command", "command": "old-cmd"}}}
+        new = {"bindings": {
+            "tap_3": {"action": "command", "command": "rm -rf /tmp/x"},
+            "tap_4": {"action": "mute"}}}
+        needs, summary = _import_plan(current, new)
+        self.assertTrue(needs)
+        self.assertIn("Remove 1 binding(s): tap_2", summary)
+        self.assertIn("Add 1 binding(s): tap_4", summary)
+        self.assertIn("Change 1 binding(s): tap_3", summary)
+        self.assertIn("rm -rf /tmp/x", summary)
+
+        plain = {"bindings": {"tap_2": {"action": "none"}}}
+        needs, summary = _import_plan(plain, plain)
+        self.assertFalse(needs)
+        self.assertEqual(summary, "No binding changes.")
 
     def test_preserved_extras_rules(self):
         from gestureflow.gui.common import preserved_extras

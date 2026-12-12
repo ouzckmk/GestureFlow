@@ -50,7 +50,7 @@
 
 | Gesture | Action |
 |---|---|
-| 3-finger swipe ←/→ | Previous / next app |
+| 3-finger swipe ←/→ | Next / previous app |
 | 4-finger swipe ←/→ | Volume down / up |
 | 4-finger swipe ↑/↓ | Brightness up / down |
 | 5-finger swipe ←/→ | Previous / next workspace |
@@ -126,7 +126,7 @@ apply too.
 
 ## Compatibility & Status
 
-`v1.4.0` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
+`v1.4.1` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
 only. Other distros, desktop environments (GNOME/KDE presets are
 provided but less tested) and touchpad models (Synaptics, Alps, Apple
 Magic Trackpad, ...) are expected to mostly work, but may have rough
@@ -153,7 +153,7 @@ applies immediately via a daemon reload, no restart needed).
 ## Development
 
 ```bash
-cd rust-daemon && cargo test --release && cargo build --release
+(cd rust-daemon && cargo test --release && cargo build --release)
 python3 -m unittest tests.test_config_models tests.test_gui_imports -v
 python3 tests/test_e2e.py    # synthetic-touchpad end-to-end test
 ```

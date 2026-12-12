@@ -35,6 +35,21 @@ class ConfigTest(unittest.TestCase):
         })
         self.assertEqual(cfg["bindings"]["tap_2"]["action"], "media_play_pause")
 
+    def test_missing_bindings_key_preserves_defaults_explicit_empty_clears(self):
+        cfg = config_mod.merge_config({"enabled": False})
+        self.assertEqual(cfg["bindings"],
+                         config_mod.default_config()["bindings"])
+        cfg = config_mod.merge_config({"bindings": {}})
+        self.assertEqual(cfg["bindings"], {})
+
+    def test_repeat_requires_strict_true(self):
+        cfg = config_mod.merge_config({"bindings": {
+            "tap_2": {"action": "media_play_pause", "repeat": "false"},
+            "tap_3": {"action": "workspace_overview", "repeat": True},
+        }})
+        self.assertNotIn("repeat", cfg["bindings"]["tap_2"])
+        self.assertTrue(cfg["bindings"]["tap_3"]["repeat"])
+
     def test_merge_config_rejects_non_dict_and_invalid_recognizer_values(self):
         self.assertEqual(config_mod.merge_config(None), config_mod.default_config())
         cfg = config_mod.merge_config({

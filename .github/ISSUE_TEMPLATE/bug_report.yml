@@ -19,8 +19,8 @@ body:
   - type: input
     attributes:
       label: GestureFlow version & installation method
-      description: e.g. v1.4.0 via .deb, or main branch via install.sh
-      placeholder: v1.4.0 (.deb)
+      description: e.g. v1.4.1 via .deb, or main branch via install.sh
+      placeholder: v1.4.1 (.deb)
     validations:
       required: true
   - type: textarea

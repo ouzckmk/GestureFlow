@@ -76,6 +76,7 @@ impl GestureEvent {
 pub const EV_SYN: u16 = 0;
 pub const EV_ABS: u16 = 3;
 pub const SYN_REPORT: u16 = 0;
+pub const SYN_DROPPED: u16 = 3;
 pub const ABS_MT_SLOT: u16 = 47;
 pub const ABS_MT_POSITION_X: u16 = 53;
 pub const ABS_MT_POSITION_Y: u16 = 54;
@@ -183,6 +184,19 @@ impl Recognizer {
 
     pub fn update_config(&mut self, cfg: RecCfg) {
         self.cfg = cfg;
+    }
+
+    /// Drop all in-flight tracking state (used after SYN_DROPPED so a
+    /// partially lost frame cannot leak into the next gesture). Config
+    /// and cumulative counters are preserved.
+    pub fn reset(&mut self) {
+        self.slots.clear();
+        self.cur_slot = 0;
+        self.cand = None;
+        self.settle_until = 0.0;
+        self.empty_frames = 0;
+        self.pending_corner = None;
+        self.last_frame_ts = 0.0;
     }
 
     pub fn feed(
@@ -885,6 +899,20 @@ mod tests {
         let dbl: Vec<_> = evs.iter().filter(|e| e.kind == "corner_double").collect();
         assert_eq!(dbl.len(), 1, "{evs:?}");
         assert_eq!(dbl[0].key(), "cornerdbl_top_right");
+    }
+
+    #[test]
+    fn reset_clears_slots_and_pending_corner() {
+        let mut h = Harness::new();
+        h.step(&spread(3, 250.0, 250.0), 16.0);
+        assert_eq!(h.rec.active_count(), 3);
+        h.release(); // sets a pending corner tap
+        h.rec.reset();
+        assert_eq!(h.rec.active_count(), 0);
+        assert!(h.rec.poll(h.ts + 400.0).is_empty());
+        // A fresh gesture still works after reset.
+        let evs = h.swipe(3, -400.0, 0.0);
+        assert!(evs.iter().any(|e| e.key() == "swipe_3_left"));
     }
 
     #[test]

@@ -29,6 +29,38 @@ def _user_in_input_group():
     return gid in gids
 
 
+def _import_plan(current_cfg, new_cfg):
+    """Summarize binding changes in an imported profile.
+
+    Returns (needs_confirmation, summary). Confirmation is required when
+    bindings would be added/removed/changed or when the profile contains
+    any ``command`` actions.
+    """
+    old = (current_cfg or {}).get("bindings") or {}
+    new = (new_cfg or {}).get("bindings") or {}
+    removed = sorted(k for k in old if k not in new)
+    added = sorted(k for k in new if k not in old)
+    changed = sorted(k for k in new if k in old and new[k] != old[k])
+    lines = []
+    if removed:
+        lines.append(f"Remove {len(removed)} binding(s): {', '.join(removed)}")
+    if added:
+        lines.append(f"Add {len(added)} binding(s): {', '.join(added)}")
+    if changed:
+        lines.append(f"Change {len(changed)} binding(s): {', '.join(changed)}")
+    commands = [
+        (k, v.get("command", ""))
+        for k, v in sorted(new.items())
+        if isinstance(v, dict) and v.get("action") == "command" and v.get("command")
+    ]
+    if commands:
+        lines.append("Commands contained in this profile:")
+        lines.extend(f"• {k}: {cmd}" for k, cmd in commands)
+    needs = bool(removed or added or changed or commands)
+    summary = "\n".join(lines) if lines else "No binding changes."
+    return needs, summary
+
+
 class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWindow):
     def __init__(self, application=None):
         kwargs = {
@@ -54,6 +86,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._preset_refreshing = False
         self._desktop_refreshing = False
         self._file_dialog = None
+        self._import_dialog = None
         self._banner_action = "copy-input"
 
         self.view_stack = Adw.ViewStack()
@@ -256,23 +289,17 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 try:
                     with open(path, encoding="utf-8") as f:
                         raw = json.load(f)
-                    self.cfg = config_mod.merge_config(raw)
-                    self.cfg["preset"] = self._match_preset(self.cfg.get("recognizer") or {})
-                    self._refresh_presets()
-                    if hasattr(self, "_desktop_combo"):
-                        values = ["cosmic", "gnome", "kde"]
-                        idx = values.index(self.cfg.get("desktop_preset", "cosmic"))
-                        self._desktop_refreshing = True
-                        try:
-                            self._desktop_combo.set_selected(idx)
-                        finally:
-                            self._desktop_refreshing = False
-                    self._save()
-                    self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
-                    self._refresh_cells()
-                    if hasattr(self, "_refresh_grab_switch"):
-                        self._refresh_grab_switch()
-                    self._toast(f"Profile imported: {path}")
+                    if not isinstance(raw, dict):
+                        self._toast(f"Import failed: {path} is not a JSON object")
+                    else:
+                        merged = config_mod.merge_config(raw)
+                        merged["preset"] = self._match_preset(
+                            merged.get("recognizer") or {})
+                        needs, summary = _import_plan(self.cfg, merged)
+                        if needs:
+                            self._confirm_import(merged, path, summary)
+                        else:
+                            self._apply_imported_profile(merged, path)
                 except Exception as exc:  # noqa: BLE001
                     self._toast(f"Import failed: {exc}")
             dialog.destroy()
@@ -281,6 +308,48 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._file_dialog = dlg
         dlg.connect("response", on_response)
         dlg.show()
+
+    def _confirm_import(self, merged, path, summary):
+        dlg = Adw.AlertDialog(
+            heading="Import profile?",
+            body=f"{summary}\n\nApply this profile?",
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("import", "Import Profile")
+        dlg.set_response_appearance("import", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+        self._import_dialog = dlg
+
+        def on_response(_dialog, response):
+            if response == "import":
+                self._apply_imported_profile(merged, path)
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
+
+    def _apply_imported_profile(self, merged, path):
+        self.cfg = merged
+        self._refresh_presets()
+        if hasattr(self, "_desktop_combo"):
+            values = ["cosmic", "gnome", "kde"]
+            idx = values.index(self.cfg.get("desktop_preset", "cosmic"))
+            self._desktop_refreshing = True
+            try:
+                self._desktop_combo.set_selected(idx)
+            finally:
+                self._desktop_refreshing = False
+        reloaded = self._save()
+        self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
+        self._refresh_cells()
+        if hasattr(self, "_refresh_grab_switch"):
+            self._refresh_grab_switch()
+        if reloaded:
+            self._toast(f"Profile imported: {path} (sent to service)")
+        else:
+            self._toast(
+                f"Profile imported: {path} (saved to disk, but the service "
+                f"could not reload it. Reason: {_service_reason()})")
 
     # -- D-Bus ---------------------------------------------------------------
 

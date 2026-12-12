@@ -241,7 +241,7 @@ class GesturesMixin:
         else:
             detail = f"run command: {binding.get('command', '')}"
         dlg = Adw.AlertDialog(
-            title="Run test gesture?",
+            heading="Run test gesture?",
             body=f"This test will {detail} ({key}).",
         )
         dlg.add_response("cancel", "Cancel")

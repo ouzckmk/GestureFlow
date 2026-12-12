@@ -1,6 +1,6 @@
 pkgbase = gestureflow
 	pkgdesc = Simple touchpad gestures for Linux — volume, brightness, windows and more
-	pkgver = 1.4.0
+	pkgver = 1.4.1
 	pkgrel = 1
 	url = https://github.com/ouzckmk/GestureFlow
 	install = gestureflow.install
@@ -14,7 +14,7 @@ pkgbase = gestureflow
 	depends = libadwaita
 	depends = libpulse
 	optdepends = brightnessctl: fallback brightness control outside COSMIC
-	source = gestureflow-1.4.0.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v1.4.0.tar.gz
+	source = gestureflow-1.4.1.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v1.4.1.tar.gz
 	sha256sums = b31b431b93443ef53b4c05a8f9fa2f84a235d0dec7d18b6a918c3d0d315d4c48
 
 pkgname = gestureflow

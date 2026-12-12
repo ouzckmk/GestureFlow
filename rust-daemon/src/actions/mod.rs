@@ -184,16 +184,40 @@ impl Executor {
         }
         match action {
             "volume_up" => Ok(self
-                .continuous("volume", 1, event, binding.gain.unwrap_or(1.0))
+                .continuous(
+                    "volume",
+                    1,
+                    event,
+                    binding.gain.unwrap_or(1.0),
+                    binding.step_mode.as_deref().unwrap_or("continuous"),
+                )
                 .await),
             "volume_down" => Ok(self
-                .continuous("volume", -1, event, binding.gain.unwrap_or(1.0))
+                .continuous(
+                    "volume",
+                    -1,
+                    event,
+                    binding.gain.unwrap_or(1.0),
+                    binding.step_mode.as_deref().unwrap_or("continuous"),
+                )
                 .await),
             "brightness_up" => Ok(self
-                .continuous("brightness", 1, event, binding.gain.unwrap_or(1.0))
+                .continuous(
+                    "brightness",
+                    1,
+                    event,
+                    binding.gain.unwrap_or(1.0),
+                    binding.step_mode.as_deref().unwrap_or("continuous"),
+                )
                 .await),
             "brightness_down" => Ok(self
-                .continuous("brightness", -1, event, binding.gain.unwrap_or(1.0))
+                .continuous(
+                    "brightness",
+                    -1,
+                    event,
+                    binding.gain.unwrap_or(1.0),
+                    binding.step_mode.as_deref().unwrap_or("continuous"),
+                )
                 .await),
             "mute" => {
                 *self.cont.lock().unwrap() = None;
