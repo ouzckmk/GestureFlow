@@ -7,7 +7,13 @@ import shutil
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..models import SHORTCUT_KEY_NAMES, split_shortcut
-from .common import ACTION_LABELS, _service_reason, combo_row, list_apps
+from .common import (
+    ACTION_LABELS,
+    _service_reason,
+    combo_row,
+    list_apps,
+    preserved_extras,
+)
 
 INVALID_INDEX = 4294967295
 
@@ -45,6 +51,8 @@ class ActionEditor(Adw.Window):
         self._action_ids = list(ACTION_LABELS)
         self._mode_ids = list(self.MODES)
         current = current or {"action": "none"}
+        self._orig_action = current.get("action", "none")
+        self._orig_binding = dict(current)
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -257,8 +265,19 @@ class ActionEditor(Adw.Window):
         for act, row in self._field_rows.items():
             row.set_visible(act == action)
         self._launch_hint.set_visible(action == "app_launcher")
-        if action in self.CONTINUOUS:
-            self.repeat_switch.set_active(True)
+        # Shared rule with the quick-select path: switching to a different
+        # action starts from clean fine-tuning defaults (repeat only for
+        # continuous actions); staying on the original action restores
+        # its saved preferences. This stops e.g. volume_up's repeat/gain/
+        # step settings leaking into a new window_close binding.
+        extras = preserved_extras(getattr(self, "_orig_binding", {}), action)
+        self.repeat_switch.set_active(bool(extras.get("repeat", False)))
+        self.gain_spin.set_value(float(extras.get("gain", 1.0)))
+        self.rep_spin.set_value(float(extras.get("repeat_ms", 0)))
+        mode = extras.get("step_mode", "continuous")
+        self.mode_combo.set_selected(
+            self._mode_ids.index(mode) if mode in self._mode_ids else 0)
+        self.step_spin.set_value(float(extras.get("step_px", 240)))
         self.gain_spin.set_sensitive(action in self.CONTINUOUS)
         self.rep_spin.set_sensitive(self.repeat_switch.get_active())
         self._update_step_sensitivity()

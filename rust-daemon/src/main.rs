@@ -42,6 +42,7 @@ pub struct Shared {
     busy: AtomicBool,
     frame_mode: Mutex<String>,
     reload_requested: AtomicBool,
+    physical_active: AtomicBool,
     last_gesture: Mutex<Option<String>>,
     executor: Arc<Executor>,
     conn: Option<zbus::Connection>,
@@ -137,14 +138,95 @@ struct RawEv {
     ts: f64,
 }
 
+#[derive(Default)]
+struct GateState {
+    step_last: Option<(String, f64)>,
+    last_dispatch: HashMap<String, f64>,
+    active_key: Option<String>,
+    active_action: Option<String>,
+}
+
+/// Shared acceptance rules for physical and synthetic (TestGesture)
+/// gestures: enabled check, none rejection, repeat permission, trigger
+/// mode (once/step), and per-binding repeat_ms throttle. Physical and
+/// synthetic paths each own a GateState so their transient step/throttle
+/// state never mixes.
+fn gate_decision(
+    enabled: bool,
+    binding: &Binding,
+    gev: &GestureEvent,
+    state: &mut GateState,
+) -> bool {
+    if !enabled || binding.action == "none" {
+        return false;
+    }
+    let action = binding.action.as_str();
+    const CONTINUOUS: &[&str] = &[
+        "volume_up",
+        "volume_down",
+        "brightness_up",
+        "brightness_down",
+    ];
+    if gev.phase == "repeat"
+        && !binding.repeat
+        && action != "app_next"
+        && action != "app_prev"
+        && !CONTINUOUS.contains(&action)
+    {
+        return false;
+    }
+    let mode = binding.step_mode.as_deref().unwrap_or("continuous");
+    let now_ms = gev.timestamp_ms;
+    if gev.phase == "start" {
+        state.step_last = Some((gev.key(), gev.distance));
+    } else if gev.phase == "repeat" && mode == "once" {
+        return false;
+    } else if gev.phase == "repeat" && mode == "step" {
+        let step_px = binding.step_px.unwrap_or(240) as f64;
+        let (last_key, last_dist) = state.step_last.clone().unwrap_or_default();
+        if gev.key() == last_key && (gev.distance - last_dist).abs() < step_px {
+            return false;
+        }
+        state.step_last = Some((gev.key(), gev.distance));
+    }
+    if gev.phase == "repeat" {
+        if let Some(rep_ms) = binding.repeat_ms {
+            if rep_ms > 0 {
+                let last = state
+                    .last_dispatch
+                    .get(&gev.key())
+                    .copied()
+                    .unwrap_or(-1e18);
+                if now_ms - last < rep_ms as f64 {
+                    return false;
+                }
+            }
+        }
+    }
+    if ["start", "repeat", "tap"].contains(&gev.phase.as_str()) {
+        state.last_dispatch.insert(gev.key(), now_ms);
+    }
+    match gev.phase.as_str() {
+        "start" | "repeat" => {
+            state.active_key = Some(gev.key());
+            state.active_action = Some(action.to_string());
+        }
+        "tap" | "end" => {
+            state.active_key = None;
+            state.active_action = None;
+        }
+        _ => {}
+    }
+    true
+}
+
 struct LoopState {
     mode: FrameMode,
     buffer: Vec<Vec<RawEv>>,
     buffer_since: f64,
     pending: Vec<RawEv>,
     prev_n: usize,
-    step_last: Option<(String, f64)>,
-    last_dispatch: HashMap<String, f64>,
+    gate: GateState,
     diag_seen: u64,
 }
 
@@ -156,8 +238,7 @@ impl LoopState {
             buffer_since: 0.0,
             pending: Vec::new(),
             prev_n: 0,
-            step_last: None,
-            last_dispatch: HashMap::new(),
+            gate: GateState::default(),
             diag_seen: 0,
         }
     }
@@ -204,7 +285,7 @@ fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice) {
 
 struct LoopCtx<'a> {
     shared: &'a Arc<Shared>,
-    cmd_tx: &'a tokio::sync::mpsc::Sender<(Binding, GestureEvent)>,
+    cmd_tx: &'a tokio::sync::mpsc::Sender<(Binding, GestureEvent, u64)>,
     sig_tx: &'a tokio::sync::mpsc::Sender<String>,
 }
 
@@ -220,68 +301,51 @@ impl<'a> LoopCtx<'a> {
     fn handle(&self, st: &mut LoopState, gev: &GestureEvent) {
         self.shared.recognized.fetch_add(1, Ordering::Relaxed);
         let _ = self.sig_tx.try_send(format!("{}|{}", gev.key(), gev.phase));
-        let binding = {
+        let (enabled, binding) = {
             let cfg = self.shared.cfg.read().unwrap();
-            if !cfg.enabled {
-                return;
-            }
-            resolve_binding(&cfg, gev)
+            (cfg.enabled, resolve_binding(&cfg, gev))
         };
+        if !enabled {
+            self.shared.executor.cancel_active_gesture();
+            self.shared.physical_active.store(false, Ordering::Relaxed);
+            st.gate.active_key = None;
+            st.gate.active_action = None;
+            return;
+        }
         let Some(binding) = binding else {
             if gev.phase == "end" {
                 self.shared.executor.release_all();
+                st.gate.active_key = None;
+                st.gate.active_action = None;
+                self.shared.physical_active.store(false, Ordering::Relaxed);
             }
             return;
         };
-        let action = binding.action.as_str();
-        const CONTINUOUS: &[&str] = &[
-            "volume_up",
-            "volume_down",
-            "brightness_up",
-            "brightness_down",
-        ];
-        if gev.phase == "repeat"
-            && !binding.repeat
-            && action != "app_next"
-            && action != "app_prev"
-            && !CONTINUOUS.contains(&action)
-        {
+        if binding.action == "none" {
+            if gev.phase == "end" {
+                self.shared.executor.release_all();
+                st.gate.active_key = None;
+                st.gate.active_action = None;
+                self.shared.physical_active.store(false, Ordering::Relaxed);
+            }
             return;
         }
-        // trigger modes
-        let mode = binding.step_mode.as_deref().unwrap_or("continuous");
+        if !gate_decision(true, &binding, gev, &mut st.gate) {
+            return;
+        }
         if gev.phase == "start" {
-            st.step_last = Some((gev.key(), gev.distance));
-        } else if gev.phase == "repeat" && mode == "once" {
-            return;
-        } else if gev.phase == "repeat" && mode == "step" {
-            let step_px = binding.step_px.unwrap_or(240) as f64;
-            let (last_key, last_dist) = st.step_last.clone().unwrap_or_default();
-            if gev.key() == last_key && (gev.distance - last_dist).abs() < step_px {
-                return;
-            }
-            st.step_last = Some((gev.key(), gev.distance));
+            self.shared.physical_active.store(true, Ordering::Relaxed);
+        } else if gev.phase == "end" || gev.phase == "tap" {
+            self.shared.physical_active.store(false, Ordering::Relaxed);
         }
-        // per-binding repeat interval
-        let now_ms = gev.timestamp_ms;
-        if gev.phase == "repeat" {
-            if let Some(rep_ms) = binding.repeat_ms {
-                if rep_ms > 0 {
-                    let last = st.last_dispatch.get(&gev.key()).copied().unwrap_or(-1e18);
-                    if now_ms - last < rep_ms as f64 {
-                        return;
-                    }
-                }
-            }
-        }
-        if ["start", "repeat", "tap"].contains(&gev.phase.as_str()) {
-            st.last_dispatch.insert(gev.key(), now_ms);
-        }
-        let t0 = Instant::now();
+        let generation = self.shared.executor.gesture_generation();
         let last = format_last_gesture(&gev.key(), &binding.action);
-        if self.cmd_tx.blocking_send((binding, gev.clone())).is_ok() {
+        if self
+            .cmd_tx
+            .blocking_send((binding, gev.clone(), generation))
+            .is_ok()
+        {
             *self.shared.last_gesture.lock().unwrap() = Some(last);
-            let _ = t0;
         }
     }
 
@@ -541,7 +605,7 @@ fn device_loop(
     virt: Option<evdev::uinput::VirtualDevice>,
     want_grab: bool,
     shared: Arc<Shared>,
-    cmd_tx: tokio::sync::mpsc::Sender<(Binding, GestureEvent)>,
+    cmd_tx: tokio::sync::mpsc::Sender<(Binding, GestureEvent, u64)>,
     sig_tx: tokio::sync::mpsc::Sender<String>,
     dims: DeviceDims,
 ) {
@@ -603,9 +667,28 @@ fn device_loop(
             recognizer.update_config(nc.recognizer);
             shared.executor.set_desktop(nc.desktop_preset.clone());
             let grab_now = grab_wanted(&nc);
+            // If the reload disables gestures or changes/removes the
+            // in-flight gesture's binding, cancel it right away (held
+            // keys released, queued stale events generation-gated out)
+            // instead of waiting for a next gesture.
+            let gesture_broken = !nc.enabled
+                || match (&st.gate.active_key, &st.gate.active_action) {
+                    (Some(k), Some(a)) => match nc.bindings.get(k) {
+                        Some(b) => &b.action != a || b.action == "none",
+                        None => true,
+                    },
+                    _ => false,
+                };
             *shared.cfg.write().unwrap() = nc;
             shared.executor.reset_cont();
             log("config reloaded");
+            if gesture_broken {
+                shared.executor.cancel_active_gesture();
+                shared.physical_active.store(false, Ordering::Relaxed);
+                st.gate.active_key = None;
+                st.gate.active_action = None;
+                log("active gesture cancelled by config reload");
+            }
             if grab_changed(want_grab, &shared.cfg.read().unwrap()) {
                 log(&format!(
                     "device.grab changed ({want_grab} -> {grab_now}); restarting device session"
@@ -621,7 +704,7 @@ fn device_loop(
                 if let Some(v) = virt.as_mut() {
                     release_all_virtual(v);
                 }
-                shared.executor.release_all();
+                shared.executor.cancel_active_gesture();
                 if virt.is_some() {
                     let _ = dev.ungrab();
                 }
@@ -782,6 +865,16 @@ impl DaemonApi {
                 mk(&kind, fingers, &d, "end", s * 620.0, now + 420.0),
             ],
         };
+        if self.shared.physical_active.load(Ordering::Relaxed) {
+            return false;
+        }
+        let cfg_snapshot = self.shared.cfg.read().unwrap().clone();
+        if !cfg_snapshot.enabled {
+            return false;
+        }
+        let mut gate = GateState::default();
+        let mut accepted_any = false;
+        let mut failed = false;
         for ev in &evs {
             self.shared.recognized.fetch_add(1, Ordering::Relaxed);
             if let Some(conn) = &self.shared.conn {
@@ -795,17 +888,31 @@ impl DaemonApi {
                     )
                     .await;
             }
-            let binding = {
-                let cfg = self.shared.cfg.read().unwrap();
-                resolve_binding(&cfg, ev)
+            let Some(binding) = resolve_binding(&cfg_snapshot, ev) else {
+                if ev.phase == "end" {
+                    self.shared.executor.release_all();
+                }
+                failed = true;
+                continue;
             };
-            if let Some(b) = binding {
-                *self.shared.last_gesture.lock().unwrap() =
-                    Some(format_last_gesture(&ev.key(), &b.action));
-                self.shared.executor.dispatch(&b, ev).await;
+            if binding.action == "none" {
+                if ev.phase == "end" {
+                    self.shared.executor.release_all();
+                }
+                failed = true;
+                continue;
+            }
+            if !gate_decision(true, &binding, ev, &mut gate) {
+                continue;
+            }
+            accepted_any = true;
+            *self.shared.last_gesture.lock().unwrap() =
+                Some(format_last_gesture(&ev.key(), &binding.action));
+            if !self.shared.executor.dispatch(&binding, ev).await {
+                failed = true;
             }
         }
-        true
+        accepted_any && !failed
     }
 
     async fn set_enabled(&self, enabled: bool) -> bool {
@@ -907,21 +1014,19 @@ async fn main() {
         busy: AtomicBool::new(false),
         frame_mode: Mutex::new("forward".into()),
         reload_requested: AtomicBool::new(false),
+        physical_active: AtomicBool::new(false),
         last_gesture: Mutex::new(None),
         executor: executor.clone(),
         conn: conn.clone(),
     });
 
-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<(Binding, GestureEvent)>(64);
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<(Binding, GestureEvent, u64)>(64);
     let (sig_tx, mut sig_rx) = tokio::sync::mpsc::channel::<String>(64);
     {
         let ex = executor.clone();
-        let shared2 = shared.clone();
         tokio::spawn(async move {
-            while let Some((binding, event)) = cmd_rx.recv().await {
-                *shared2.last_gesture.lock().unwrap() =
-                    Some(format_last_gesture(&event.key(), &binding.action));
-                ex.dispatch(&binding, &event).await;
+            while let Some((binding, event, generation)) = cmd_rx.recv().await {
+                ex.dispatch_gated(&binding, &event, generation).await;
             }
         });
     }
@@ -1000,6 +1105,8 @@ async fn main() {
                 sig_tx.clone(),
                 dims,
             );
+            shared2.executor.cancel_active_gesture();
+            shared2.physical_active.store(false, Ordering::Relaxed);
             log("device session ended (suspend/disconnect?); rescanning in 2s");
             std::thread::sleep(std::time::Duration::from_secs(2));
         });
@@ -1144,6 +1251,7 @@ mod status_tests {
             busy: AtomicBool::new(false),
             frame_mode: Mutex::new("forward".into()),
             reload_requested: AtomicBool::new(false),
+            physical_active: AtomicBool::new(false),
             last_gesture: Mutex::new(None),
             executor,
             conn: None,
@@ -1155,5 +1263,116 @@ mod status_tests {
             Some(format_last_gesture("swipe_4_right", "volume_up"));
         let v: serde_json::Value = serde_json::from_str(&shared.status_json()).unwrap();
         assert_eq!(v["last_gesture"], "swipe_4_right -> volume_up");
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    fn binding(json: serde_json::Value) -> Binding {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn ev(phase: &str, dist: f64, ts: f64) -> GestureEvent {
+        GestureEvent {
+            kind: "swipe".into(),
+            fingers: 5,
+            direction: "right".into(),
+            phase: phase.into(),
+            distance: dist,
+            timestamp_ms: ts,
+        }
+    }
+
+    fn accepted(enabled: bool, b: &Binding, evs: &[GestureEvent]) -> Vec<String> {
+        // Run the same sequence through two fresh gate states (physical
+        // and synthetic paths) and require identical acceptances.
+        let run = |state: &mut GateState| -> Vec<String> {
+            evs.iter()
+                .filter(|e| gate_decision(enabled, b, e, state))
+                .map(|e| e.phase.clone())
+                .collect()
+        };
+        let physical = run(&mut GateState::default());
+        let synthetic = run(&mut GateState::default());
+        assert_eq!(physical, synthetic);
+        physical
+    }
+
+    #[test]
+    fn non_repeat_swipe_accepts_start_and_end_only() {
+        // Default swipe_5_right: workspace_next without repeat.
+        let b = binding(serde_json::json!({"action": "workspace_next"}));
+        let evs = vec![
+            ev("start", 160.0, 0.0),
+            ev("repeat", 300.0, 16.0),
+            ev("end", 300.0, 32.0),
+        ];
+        assert_eq!(accepted(true, &b, &evs), ["start", "end"]);
+    }
+
+    #[test]
+    fn once_mode_rejects_repeats() {
+        let b = binding(
+            serde_json::json!({"action": "volume_up", "repeat": true, "step_mode": "once"}),
+        );
+        let evs = vec![
+            ev("start", 160.0, 0.0),
+            ev("repeat", 300.0, 16.0),
+            ev("repeat", 500.0, 32.0),
+            ev("end", 500.0, 48.0),
+        ];
+        assert_eq!(accepted(true, &b, &evs), ["start", "end"]);
+    }
+
+    #[test]
+    fn step_mode_below_and_above_threshold() {
+        let b = binding(serde_json::json!({
+            "action": "workspace_next", "repeat": true,
+            "step_mode": "step", "step_px": 260
+        }));
+        let evs = vec![
+            ev("start", 160.0, 0.0),
+            ev("repeat", 300.0, 16.0),
+            ev("repeat", 500.0, 32.0),
+            ev("repeat", 600.0, 48.0),
+            ev("end", 600.0, 64.0),
+        ];
+        assert_eq!(accepted(true, &b, &evs), ["start", "repeat", "end"]);
+    }
+
+    #[test]
+    fn repeat_ms_throttles_repeats() {
+        let b =
+            binding(serde_json::json!({"action": "volume_up", "repeat": true, "repeat_ms": 100}));
+        let evs = vec![
+            ev("start", 160.0, 0.0),
+            ev("repeat", 300.0, 50.0),
+            ev("repeat", 400.0, 150.0),
+            ev("end", 400.0, 200.0),
+        ];
+        assert_eq!(accepted(true, &b, &evs), ["start", "repeat", "end"]);
+    }
+
+    #[test]
+    fn continuous_actions_repeat_without_repeat_flag() {
+        let b = binding(serde_json::json!({"action": "brightness_up"}));
+        let evs = vec![
+            ev("start", 160.0, 0.0),
+            ev("repeat", 300.0, 16.0),
+            ev("end", 300.0, 32.0),
+        ];
+        assert_eq!(accepted(true, &b, &evs), ["start", "repeat", "end"]);
+    }
+
+    #[test]
+    fn disabled_and_none_reject_everything() {
+        let b = binding(serde_json::json!({"action": "volume_up", "repeat": true}));
+        let evs = vec![ev("start", 160.0, 0.0), ev("end", 160.0, 16.0)];
+        assert!(accepted(false, &b, &evs).is_empty());
+
+        let none = binding(serde_json::json!({"action": "none"}));
+        assert!(accepted(true, &none, &evs).is_empty());
     }
 }

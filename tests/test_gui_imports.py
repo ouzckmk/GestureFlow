@@ -77,6 +77,12 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("Last Gesture", service_src)
         self.assertIn("last_gesture", service_src)
 
+        gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
+        self.assertIn("Adw.AlertDialog", gestures_src)
+        self.assertIn("Run Test", gestures_src)
+        self.assertIn("result is False", gestures_src)
+        self.assertIn("preserved_extras", gestures_src)
+
 
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
@@ -116,6 +122,140 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(
             _human_gesture("cornerdbl_top_left -> window_close"),
             "Corner Double-Tap Top-Left → Close Window")
+
+    def test_preserved_extras_rules(self):
+        from gestureflow.gui.common import preserved_extras
+
+        old = {"action": "volume_up", "repeat": True, "gain": 2.0,
+               "repeat_ms": 80, "step_mode": "step", "step_px": 260}
+        # Same action: preferences preserved.
+        same = preserved_extras(old, "volume_up")
+        self.assertEqual(same["gain"], 2.0)
+        self.assertEqual(same["repeat_ms"], 80)
+        self.assertEqual(same["step_mode"], "step")
+        self.assertEqual(same["step_px"], 260)
+        # Changed to a discrete action: clean one-shot, nothing carried.
+        self.assertEqual(preserved_extras(old, "window_close"), {})
+        # Changed to another continuous action: repeat only, no gain/step.
+        self.assertEqual(
+            preserved_extras(old, "brightness_down"), {"repeat": True})
+
+    def test_quick_combo_change_to_window_close_is_one_shot(self):
+        from gestureflow.gui.tabs_gestures import ACTION_KEYS, GesturesMixin
+
+        win = GesturesMixin.__new__(GesturesMixin)
+        win.cfg = {"bindings": {"swipe_4_right": {
+            "action": "volume_up", "repeat": True, "gain": 2.0,
+            "repeat_ms": 80, "step_mode": "step", "step_px": 260}}}
+        win._save = lambda: True
+        win._refresh_cells = lambda: None
+        win._set_selected_key = lambda _key: None
+        win._toast = lambda _msg: None
+
+        class FakeRow:
+            def __init__(self, action):
+                self._idx = ACTION_KEYS.index(action)
+
+            def get_selected(self):
+                return self._idx
+
+        win._on_row_combo_changed(
+            FakeRow("window_close"), None, "swipe_4_right")
+        self.assertEqual(
+            win.cfg["bindings"]["swipe_4_right"], {"action": "window_close"})
+
+        win.cfg["bindings"]["swipe_4_right"] = {
+            "action": "volume_up", "repeat": True, "gain": 2.0}
+        win._on_row_combo_changed(
+            FakeRow("volume_down"), None, "swipe_4_right")
+        self.assertEqual(
+            win.cfg["bindings"]["swipe_4_right"],
+            {"action": "volume_down", "repeat": True})
+
+    def test_editor_action_change_resets_fine_tuning(self):
+        from gestureflow.gui.common import ACTION_LABELS
+        from gestureflow.gui.editor import ActionEditor
+
+        class FakeCombo:
+            def __init__(self, action):
+                self._idx = list(ACTION_LABELS).index(action)
+
+            def get_selected(self):
+                return self._idx
+
+        class FakeWidget:
+            def __init__(self, value=0.0):
+                self.value = value
+                self.active = bool(value)
+                self.subtitle = ""
+
+            def set_visible(self, _v):
+                pass
+
+            def set_subtitle(self, text):
+                self.subtitle = text
+
+            def set_sensitive(self, _v):
+                pass
+
+            def set_active(self, v):
+                self.active = bool(v)
+
+            def get_active(self):
+                return self.active
+
+            def set_value(self, v):
+                self.value = float(v)
+
+            def get_value(self):
+                return self.value
+
+            def set_selected(self, idx):
+                self.value = idx
+
+            def get_selected(self):
+                return int(self.value)
+
+            def get_text(self):
+                return ""
+
+        dlg = ActionEditor.__new__(ActionEditor)
+        dlg._action_ids = list(ACTION_LABELS)
+        dlg._mode_ids = ["continuous", "step", "once"]
+        dlg._orig_action = "volume_up"
+        dlg._orig_binding = {
+            "action": "volume_up", "repeat": True, "gain": 2.0,
+            "repeat_ms": 80, "step_mode": "step", "step_px": 260}
+        dlg.combo = FakeCombo("window_close")
+        dlg._field_rows = {}
+        dlg._launch_hint = FakeWidget()
+        dlg.repeat_switch = FakeWidget(1)
+        dlg.gain_spin = FakeWidget(2.0)
+        dlg.rep_spin = FakeWidget(80)
+        dlg.step_spin = FakeWidget(260)
+        dlg.mode_combo = FakeWidget(1)
+        dlg._fine_tip_row = FakeWidget()
+        dlg._error = FakeWidget()
+        dlg._ok_btn = None
+        dlg.cmd_entry = FakeWidget()
+        dlg.sc_entry = FakeWidget()
+        dlg.app_id = None
+
+        dlg._on_action_changed(None)
+        self.assertFalse(dlg.repeat_switch.get_active())
+        self.assertEqual(dlg.gain_spin.get_value(), 1.0)
+        self.assertEqual(dlg.rep_spin.get_value(), 0)
+        self.assertEqual(dlg.mode_combo.get_selected(), 0)
+        self.assertEqual(dlg.step_spin.get_value(), 240)
+
+        # Returning to the original action restores its preferences.
+        dlg.combo = FakeCombo("volume_up")
+        dlg._on_action_changed(None)
+        self.assertTrue(dlg.repeat_switch.get_active())
+        self.assertEqual(dlg.gain_spin.get_value(), 2.0)
+        self.assertEqual(dlg.rep_spin.get_value(), 80)
+        self.assertEqual(dlg.mode_combo.get_selected(), 1)
+        self.assertEqual(dlg.step_spin.get_value(), 260)
 
     def _editor_stub(self, action, command="", shortcut=""):
         from gestureflow.gui.common import ACTION_LABELS

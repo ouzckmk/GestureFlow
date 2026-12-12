@@ -3,7 +3,13 @@
 from gi.repository import Adw, Gtk
 
 from ..models import FINGER_COUNTS
-from .common import ACTION_LABELS, _service_reason, binding_summary, combo_row
+from .common import (
+    ACTION_LABELS,
+    _service_reason,
+    binding_summary,
+    combo_row,
+    preserved_extras,
+)
 from .editor import ActionEditor
 
 ACTION_KEYS = list(ACTION_LABELS)
@@ -209,11 +215,47 @@ class GesturesMixin:
 
     def _on_row_test_clicked(self, _btn, key):
         self._set_selected_key(key)
-        if self._dbus_test(key):
+        binding = (self.cfg.get("bindings") or {}).get(key) or {}
+        action = binding.get("action", "none")
+        if action in ("window_close", "command"):
+            self._confirm_side_effect_test(key, action, binding)
+            return
+        self._perform_test_gesture(key)
+
+    def _perform_test_gesture(self, key):
+        self._set_selected_key(key)
+        result = self._dbus_test(key)
+        if result is True:
             self._toast(f"Test gesture sent: {key}")
+        elif result is False:
+            self._toast(
+                f"Test rejected for {key}: the daemon did not accept it "
+                "(disabled, unbound, or a gesture is in progress)")
         else:
             self._toast(
                 f"Could not send test gesture ({key}). Reason: {_service_reason()}")
+
+    def _confirm_side_effect_test(self, key, action, binding):
+        if action == "window_close":
+            detail = "close the focused window"
+        else:
+            detail = f"run command: {binding.get('command', '')}"
+        dlg = Adw.AlertDialog(
+            title="Run test gesture?",
+            body=f"This test will {detail} ({key}).",
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("run", "Run Test")
+        dlg.set_response_appearance("run", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+
+        def on_response(_dialog, response):
+            if response == "run":
+                self._perform_test_gesture(key)
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
 
     def _on_row_combo_changed(self, row, _param, key):
         if getattr(self, "_refreshing", False):
@@ -234,18 +276,7 @@ class GesturesMixin:
             self._save_binding(key, None)
             return
         nb = {"action": action}
-        if existing.get("repeat") or action in ("volume_up", "volume_down",
-                                                 "brightness_up", "brightness_down"):
-            nb["repeat"] = True
-        if action in ("volume_up", "volume_down", "brightness_up", "brightness_down") \
-                and existing.get("gain") not in (None, 1.0):
-            nb["gain"] = existing["gain"]
-        if existing.get("repeat_ms"):
-            nb["repeat_ms"] = existing["repeat_ms"]
-        if existing.get("step_mode") not in (None, "continuous"):
-            nb["step_mode"] = existing["step_mode"]
-            if existing.get("step_mode") == "step" and existing.get("step_px"):
-                nb["step_px"] = existing["step_px"]
+        nb.update(preserved_extras(existing, action))
         self._save_binding(key, nb)
 
     def _swap_pairs(self, pairs, msg="Directions swapped"):

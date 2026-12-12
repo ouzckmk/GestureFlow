@@ -38,6 +38,40 @@ COLUMNS = [
     ("Pinch In", "pinch_in"), ("Pinch Out", "pinch_out"), ("Tap", "tap"),
 ]
 
+CONTINUOUS_ACTIONS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
+
+
+def preserved_extras(old_binding, new_action):
+    """Fine-tuning extras to carry when a binding's action is (re)selected.
+
+    Same action: keep the existing valid repeat/gain/repeat_ms/step
+    preferences. Changed action: start clean — repeat is only enabled
+    for continuous (volume/brightness) actions, so e.g. switching
+    volume_up to window_close yields a one-shot close instead of
+    inheriting ``repeat: true`` and closing multiple windows per swipe.
+    """
+    old = old_binding or {}
+    if old.get("action") != new_action:
+        return {"repeat": True} if new_action in CONTINUOUS_ACTIONS else {}
+    extras = {}
+    if old.get("repeat") is True:
+        extras["repeat"] = True
+    gain = old.get("gain")
+    if isinstance(gain, (int, float)) and not isinstance(gain, bool) \
+            and 0.1 <= float(gain) <= 5.0:
+        extras["gain"] = round(float(gain), 2)
+    rep_ms = old.get("repeat_ms")
+    if isinstance(rep_ms, (int, float)) and not isinstance(rep_ms, bool) \
+            and int(rep_ms) > 0:
+        extras["repeat_ms"] = int(rep_ms)
+    if old.get("step_mode") in ("step", "once"):
+        extras["step_mode"] = old["step_mode"]
+        step_px = old.get("step_px")
+        if isinstance(step_px, (int, float)) and not isinstance(step_px, bool):
+            extras["step_px"] = max(30, min(1000, int(step_px)))
+    return extras
+
+
 
 def combo_row(title, values, selected=0, subtitle="", tooltip_text=None):
     """Adw.ComboRow over a Gtk.StringList with a string expression.

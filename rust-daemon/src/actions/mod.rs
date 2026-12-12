@@ -11,12 +11,14 @@ use continuous::{ContState, LatestQueue};
 use evdev::uinput::VirtualDevice;
 use evdev::Key;
 use keyboard::AltState;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::config::Binding;
 use crate::recognizer::GestureEvent;
+
+pub(super) type KeySink = Arc<Mutex<Vec<(Key, i32)>>>;
 
 pub struct Executor {
     uinput: Mutex<Option<VirtualDevice>>,
@@ -32,6 +34,10 @@ pub struct Executor {
     pub errors: AtomicU64,
     pub last_us: AtomicU64,
     pub max_us: AtomicU64,
+    dispatch_lock: tokio::sync::Mutex<()>,
+    gesture_generation: AtomicU64,
+    close_sent: AtomicBool,
+    key_sink: Mutex<Option<KeySink>>,
     dry_run: bool,
 }
 
@@ -55,12 +61,52 @@ impl Executor {
             errors: AtomicU64::new(0),
             last_us: AtomicU64::new(0),
             max_us: AtomicU64::new(0),
+            dispatch_lock: tokio::sync::Mutex::new(()),
+            gesture_generation: AtomicU64::new(0),
+            close_sent: AtomicBool::new(false),
+            key_sink: Mutex::new(None),
             dry_run: std::env::var("GESTUREFLOW_DRY_RUN").is_ok(),
         });
         ex.ensure_uinput();
         ex
     }
+    pub fn gesture_generation(&self) -> u64 {
+        self.gesture_generation.load(Ordering::Relaxed)
+    }
+
+    /// Cancel any in-flight gesture: bump the generation so queued stale
+    /// events are dropped by dispatch_gated, release held keys, and reset
+    /// continuous state. Idempotent — safe to call repeatedly.
+    pub fn cancel_active_gesture(&self) {
+        self.gesture_generation.fetch_add(1, Ordering::Relaxed);
+        self.release_all();
+        self.reset_cont();
+        self.close_sent.store(false, Ordering::Relaxed);
+    }
+
+    pub async fn dispatch_gated(
+        self: &Arc<Self>,
+        binding: &Binding,
+        event: &GestureEvent,
+        generation: u64,
+    ) -> bool {
+        if generation != self.gesture_generation() {
+            return false;
+        }
+        self.dispatch(binding, event).await
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_key_sink(&self, sink: KeySink) {
+        *self.key_sink.lock().unwrap() = Some(sink);
+    }
+
+    pub(super) fn has_key_sink(&self) -> bool {
+        self.key_sink.lock().unwrap().is_some()
+    }
+
     pub async fn dispatch(self: &Arc<Self>, binding: &Binding, event: &GestureEvent) -> bool {
+        let _dispatch_guard = self.dispatch_lock.lock().await;
         self.maybe_release_stale_alt();
         let action = binding.action.as_str();
         if self.dry_run {
@@ -133,6 +179,7 @@ impl Executor {
                 self.maybe_start_inertia(f);
             }
             *self.cont.lock().unwrap() = None;
+            self.close_sent.store(false, Ordering::Relaxed);
             return Ok(true);
         }
         match action {
@@ -195,7 +242,28 @@ impl Executor {
                 }
                 Ok(true)
             }
-            "window_close" | "window_maximize" | "window_minimize" => {
+            "window_close" => {
+                if event.phase == "tap" {
+                    // Standalone tap: one-shot by definition, no end follows.
+                    let c = self.desktop_combo(action);
+                    self.combo_tap(&c);
+                    self.close_sent.store(false, Ordering::Relaxed);
+                    return Ok(true);
+                }
+                if event.phase == "start" {
+                    self.close_sent.store(false, Ordering::Relaxed);
+                }
+                // At most one close per physical gesture, even for legacy
+                // profiles carrying repeat=true (repeats are suppressed
+                // here; end/start re-arms the guard).
+                if self.close_sent.swap(true, Ordering::Relaxed) {
+                    return Ok(false);
+                }
+                let c = self.desktop_combo(action);
+                self.combo_tap(&c);
+                Ok(true)
+            }
+            "window_maximize" | "window_minimize" => {
                 let c = self.desktop_combo(action);
                 self.combo_tap(&c);
                 Ok(true)
@@ -277,5 +345,139 @@ impl Executor {
     pub fn shutdown(&self) {
         self.cancel_inertia();
         self.release_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding(json: serde_json::Value) -> Binding {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn ev(kind: &str, fingers: u32, dir: &str, phase: &str, dist: f64, ts: f64) -> GestureEvent {
+        GestureEvent {
+            kind: kind.into(),
+            fingers,
+            direction: dir.into(),
+            phase: phase.into(),
+            distance: dist,
+            timestamp_ms: ts,
+        }
+    }
+
+    async fn fake_executor() -> (Arc<Executor>, Arc<Mutex<Vec<(Key, i32)>>>) {
+        let ex = Executor::new(None).await;
+        let sink = Arc::new(Mutex::new(Vec::new()));
+        ex.set_key_sink(sink.clone());
+        (ex, sink)
+    }
+
+    fn count(sink: &Arc<Mutex<Vec<(Key, i32)>>>, key: Key, val: i32) -> usize {
+        sink.lock()
+            .unwrap()
+            .iter()
+            .filter(|(k, v)| *k == key && *v == val)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn window_close_once_per_physical_gesture() {
+        let (ex, sink) = fake_executor().await;
+        // Legacy profile worst case: repeat=true carried onto window_close.
+        let b = binding(serde_json::json!({"action": "window_close", "repeat": true}));
+        let seq: Vec<GestureEvent> = [
+            ("right", "start", 120.0, 0.0),
+            ("right", "repeat", 180.0, 10.0),
+            ("left", "repeat", 240.0, 20.0),
+            ("right", "repeat", 300.0, 30.0),
+            ("right", "end", 300.0, 40.0),
+        ]
+        .iter()
+        .map(|(d, p, dist, ts)| ev("swipe", 4, d, p, *dist, *ts))
+        .collect();
+        for e in &seq {
+            ex.dispatch(&b, e).await;
+        }
+        assert_eq!(
+            count(&sink, Key::KEY_F4, 1),
+            1,
+            "one close per gesture: {:?}",
+            sink.lock().unwrap()
+        );
+        assert_eq!(count(&sink, Key::KEY_F4, 0), 1);
+
+        // Lifting fingers and swiping again is a new gesture: one more close.
+        for e in [
+            ev("swipe", 4, "right", "start", 120.0, 100.0),
+            ev("swipe", 4, "right", "repeat", 180.0, 110.0),
+            ev("swipe", 4, "right", "end", 180.0, 120.0),
+        ] {
+            ex.dispatch(&b, &e).await;
+        }
+        assert_eq!(count(&sink, Key::KEY_F4, 1), 2);
+    }
+
+    #[tokio::test]
+    async fn tap_app_prev_is_balanced_without_sticking() {
+        let (ex, sink) = fake_executor().await;
+        let b = binding(serde_json::json!({"action": "app_prev", "repeat": true}));
+        let e = ev("tap", 3, "", "tap", 0.0, 0.0);
+        assert!(ex.dispatch(&b, &e).await);
+        for key in [Key::KEY_LEFTALT, Key::KEY_LEFTSHIFT, Key::KEY_TAB] {
+            assert_eq!(count(&sink, key, 1), 1, "{key:?} presses");
+            assert_eq!(count(&sink, key, 0), 1, "{key:?} releases");
+        }
+        // Nothing left held: a later cleanup must not emit anything.
+        let len = sink.lock().unwrap().len();
+        ex.release_all();
+        assert_eq!(sink.lock().unwrap().len(), len);
+    }
+
+    #[tokio::test]
+    async fn swipe_app_next_holds_alt_then_cancel_releases_immediately() {
+        let (ex, sink) = fake_executor().await;
+        let b = binding(serde_json::json!({"action": "app_next", "repeat": true}));
+        ex.dispatch(&b, &ev("swipe", 3, "right", "start", 160.0, 0.0))
+            .await;
+        ex.dispatch(&b, &ev("swipe", 3, "right", "repeat", 300.0, 16.0))
+            .await;
+        assert_eq!(count(&sink, Key::KEY_LEFTALT, 1), 1);
+        assert_eq!(count(&sink, Key::KEY_LEFTALT, 0), 0);
+        assert_eq!(count(&sink, Key::KEY_TAB, 1), 2);
+
+        let stale_gen = ex.gesture_generation();
+        ex.cancel_active_gesture();
+        assert_eq!(
+            count(&sink, Key::KEY_LEFTALT, 0),
+            1,
+            "cancel releases Alt without a new gesture"
+        );
+
+        // Idempotent: a second cancel emits nothing.
+        let len = sink.lock().unwrap().len();
+        ex.cancel_active_gesture();
+        assert_eq!(sink.lock().unwrap().len(), len);
+
+        // A queued pre-cancel event must not re-press keys.
+        let stale = ev("swipe", 3, "right", "repeat", 400.0, 32.0);
+        assert!(!ex.dispatch_gated(&b, &stale, stale_gen).await);
+        assert_eq!(count(&sink, Key::KEY_TAB, 1), 2);
+    }
+
+    #[tokio::test]
+    async fn swipe_app_next_end_releases_alt_once() {
+        let (ex, sink) = fake_executor().await;
+        let b = binding(serde_json::json!({"action": "app_next", "repeat": true}));
+        ex.dispatch(&b, &ev("swipe", 3, "right", "start", 160.0, 0.0))
+            .await;
+        ex.dispatch(&b, &ev("swipe", 3, "right", "repeat", 300.0, 16.0))
+            .await;
+        ex.dispatch(&b, &ev("swipe", 3, "right", "end", 300.0, 32.0))
+            .await;
+        assert_eq!(count(&sink, Key::KEY_LEFTALT, 1), 1);
+        assert_eq!(count(&sink, Key::KEY_LEFTALT, 0), 1);
+        assert_eq!(count(&sink, Key::KEY_TAB, 1), 2);
     }
 }

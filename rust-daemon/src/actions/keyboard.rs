@@ -208,7 +208,7 @@ pub fn parse_shortcut(text: &str) -> Option<Vec<Key>> {
 
 impl Executor {
     pub(super) fn ensure_uinput(&self) {
-        if self.dry_run {
+        if self.dry_run || self.has_key_sink() {
             return;
         }
         let mut guard = self.uinput.lock().unwrap();
@@ -227,6 +227,10 @@ impl Executor {
     }
     pub(super) fn emit_keys(&self, events: &[(Key, i32)]) {
         if self.dry_run {
+            return;
+        }
+        if let Some(sink) = self.key_sink.lock().unwrap().clone() {
+            sink.lock().unwrap().extend_from_slice(events);
             return;
         }
         self.ensure_uinput();
@@ -289,6 +293,22 @@ impl Executor {
         }
     }
     pub(super) fn app_switch(&self, prev: bool, event: &GestureEvent) -> bool {
+        if event.phase == "tap" {
+            // A tap produces no following end event: press and release
+            // everything within this one dispatch so Alt/Shift never stick.
+            let mut evs = vec![(Key::KEY_LEFTALT, 1)];
+            if prev {
+                evs.push((Key::KEY_LEFTSHIFT, 1));
+            }
+            evs.push((Key::KEY_TAB, 1));
+            evs.push((Key::KEY_TAB, 0));
+            if prev {
+                evs.push((Key::KEY_LEFTSHIFT, 0));
+            }
+            evs.push((Key::KEY_LEFTALT, 0));
+            self.emit_keys(&evs);
+            return true;
+        }
         if event.phase == "end" {
             self.release_all();
             return true;

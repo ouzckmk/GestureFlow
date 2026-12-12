@@ -303,12 +303,13 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             return False
 
     def _dbus_test(self, key):
+        """True = daemon accepted, False = daemon rejected, None = no connection."""
         proxy = self._proxy()
         if proxy is None:
-            return False
+            return None
         try:
             params = GLib.Variant("(s)", (key,))
             res = proxy.call_sync("TestGesture", params, Gio.DBusCallFlags.NONE, 1500, None)
             return bool(res.get_child_value(0).get_boolean())
         except Exception:  # noqa: BLE001
-            return False
+            return None
