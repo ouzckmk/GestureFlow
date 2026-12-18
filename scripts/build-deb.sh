@@ -93,6 +93,8 @@ fi
 echo ""
 echo "GestureFlow installed. Enable the service for your user with:"
 echo "  systemctl --user enable --now gestureflow.service"
+echo "Upgrading from an older version? Refresh the unit links with:"
+echo "  systemctl --user daemon-reload && systemctl --user reenable --now gestureflow"
 echo "Then open GestureFlow from your app menu."
 echo "Note: your user needs the 'input' group (sudo usermod -aG input \$USER, then re-login)."
 exit 0

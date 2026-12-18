@@ -108,9 +108,23 @@ systemctl --user enable --now gestureflow
 # then log out and back in
 ```
 
+Upgrading from an older version (especially on GNOME)? Refresh the user
+unit and its enablement links so the stale `default.target.wants` symlink
+is removed:
+
+```bash
+systemctl --user daemon-reload && systemctl --user reenable --now gestureflow
+```
+
 If `/dev/uinput` is not writable after a source install, install the
 bundled udev rule from `data/99-gestureflow.rules` and reload udev. Then
 open **GestureFlow** from your app menu (or run `gestureflow-gui`).
+
+> **Standalone window managers (i3, Sway, Hyprland, etc.):** the service is
+> bound to `graphical-session.target`. If your window manager does not start
+> that target, start it from your session startup (for example
+> `systemctl --user start graphical-session.target`) so GestureFlow starts
+> automatically with the session.
 
 ## Security & Permissions
 

@@ -1,0 +1,40 @@
+"""Regression tests for the systemd user unit files."""
+import os
+import unittest
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+UNIT_FILES = (
+    "systemd/gestureflow.service",
+    "packaging/gestureflow.service",
+)
+
+
+class SystemdUnitTest(unittest.TestCase):
+    def _read(self, relpath):
+        with open(os.path.join(ROOT, relpath), encoding="utf-8") as f:
+            return f.read()
+
+    def test_units_use_graphical_session_target_without_pulling_it_in(self):
+        for relpath in UNIT_FILES:
+            with self.subTest(unit=relpath):
+                src = self._read(relpath)
+                self.assertNotIn("Wants=graphical-session.target", src)
+                self.assertNotIn("Requires=graphical-session.target", src)
+                self.assertIn("PartOf=graphical-session.target", src)
+                self.assertIn("After=graphical-session.target", src)
+                self.assertIn("WantedBy=graphical-session.target", src)
+                self.assertNotIn("WantedBy=default.target", src)
+
+    def test_units_match_except_for_exec_start(self):
+        def without_exec_start(relpath):
+            lines = self._read(relpath).splitlines()
+            return [line for line in lines if not line.startswith("ExecStart=")]
+
+        self.assertEqual(
+            without_exec_start(UNIT_FILES[0]),
+            without_exec_start(UNIT_FILES[1]),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -60,9 +60,9 @@ if [ ! -w /dev/uinput ]; then
   echo "         Fix: sudo install -m 644 $PROJECT_DIR/data/99-gestureflow.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
 fi
 
-# 8) Enable + start
+# 8) Enable + start (reenable also removes any stale default.target.wants symlink)
 systemctl --user daemon-reload
-systemctl --user enable --now gestureflow.service
+systemctl --user reenable --now gestureflow.service
 
 echo ""
 echo "Installation complete. Status:"

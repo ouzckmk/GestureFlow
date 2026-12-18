@@ -47,7 +47,7 @@ jobs:
       - name: Compile all sources
         run: python3 -m compileall -q gestureflow tests
       - name: GUI/config unit tests
-        run: python3 -m unittest tests.test_config_models tests.test_gui_imports -v
+        run: python3 -m unittest tests.test_config_models tests.test_gui_imports tests.test_systemd_units -v
 
   package-smoke-test:
     name: Package smoke tests

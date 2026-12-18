@@ -1,7 +1,7 @@
 [Unit]
 Description=GestureFlow touchpad gesture daemon
 After=graphical-session.target
-Wants=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
@@ -11,4 +11,4 @@ RestartSec=2
 CPUWeight=10
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
