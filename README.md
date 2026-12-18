@@ -122,9 +122,9 @@ open **GestureFlow** from your app menu (or run `gestureflow-gui`).
 
 > **Standalone window managers (i3, Sway, Hyprland, etc.):** the service is
 > bound to `graphical-session.target`. If your window manager does not start
-> that target, start it from your session startup (for example
-> `systemctl --user start graphical-session.target`) so GestureFlow starts
-> automatically with the session.
+> that target, start GestureFlow directly from your session startup (for
+> example `systemctl --user start gestureflow.service`) so it runs with the
+> session.
 
 ## Security & Permissions
 
