@@ -11,7 +11,7 @@ optdepends=('brightnessctl: fallback brightness control outside COSMIC')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v$pkgver.tar.gz")
 # Refresh after creating the v1.4.2 tag, before publishing the AUR update.
-sha256sums=('5af842b418faad985dbc55f99c8c6292a6fde8ec20012529f3f0de7613d5b86c')
+sha256sums=('e3efe8b213efedf675349d4f19eddce6ec559504819eb1e6581229f43b8ce00a')
 install=gestureflow.install
 
 build() {
