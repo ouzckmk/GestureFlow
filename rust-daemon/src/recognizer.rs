@@ -186,6 +186,10 @@ impl Recognizer {
         self.cfg = cfg;
     }
 
+    pub fn current_slot(&self) -> i32 {
+        self.cur_slot
+    }
+
     /// Drop all in-flight tracking state (used after SYN_DROPPED so a
     /// partially lost frame cannot leak into the next gesture). Config
     /// and cumulative counters are preserved.

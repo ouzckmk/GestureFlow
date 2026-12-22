@@ -288,27 +288,52 @@ fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
     let _ = virt.emit(&out);
 }
 
-fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice) {
-    let mut out: Vec<evdev::InputEvent> = Vec::new();
+fn virtual_release_events(physical_slot: i32) -> Vec<RawEv> {
+    let mut out = Vec::new();
     for slot in 0..10u16 {
-        out.push(evdev::InputEvent::new(
-            evdev::EventType(3),
-            ABS_MT_SLOT,
-            slot as i32,
-        ));
-        out.push(evdev::InputEvent::new(
-            evdev::EventType(3),
-            ABS_MT_TRACKING_ID,
-            -1,
-        ));
+        out.push(RawEv {
+            t: 3,
+            c: ABS_MT_SLOT,
+            v: slot as i32,
+            ts: 0.0,
+        });
+        out.push(RawEv {
+            t: 3,
+            c: ABS_MT_TRACKING_ID,
+            v: -1,
+            ts: 0.0,
+        });
     }
-    out.push(evdev::InputEvent::new(evdev::EventType(1), 330, 0)); // BTN_TOUCH up
-    out.push(evdev::InputEvent::new_now(
-        evdev::EventType::SYNCHRONIZATION,
-        0,
-        0,
-    ));
-    let _ = virt.emit(&out);
+    for code in [325, 328, 333, 334, 335, 330] {
+        out.push(RawEv {
+            t: 1,
+            c: code,
+            v: 0,
+            ts: 0.0,
+        });
+    }
+    out.push(RawEv {
+        t: 3,
+        c: ABS_MT_SLOT,
+        v: physical_slot,
+        ts: 0.0,
+    });
+    out
+}
+
+fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice, physical_slot: i32) {
+    write_frame(virt, &virtual_release_events(physical_slot));
+}
+
+fn virtual_key_set(
+    keys: Option<&evdev::AttributeSetRef<evdev::Key>>,
+) -> evdev::AttributeSet<evdev::Key> {
+    let mut set: evdev::AttributeSet<evdev::Key> =
+        keys.map(|keys| keys.iter().collect()).unwrap_or_default();
+    for code in [325, 328, 333, 334, 335, 330] {
+        set.insert(evdev::Key(code));
+    }
+    set
 }
 
 struct LoopCtx<'a> {
@@ -455,7 +480,7 @@ impl<'a> LoopCtx<'a> {
                     st.mode = FrameMode::Forward;
                     st.buffer.clear();
                     if let Some(v) = virt.as_mut() {
-                        release_all_virtual(v);
+                        release_all_virtual(v, recognizer.current_slot());
                     }
                 }
             }
@@ -598,10 +623,8 @@ fn device_dims(dev: &evdev::Device) -> DeviceDims {
 
 fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::VirtualDevice> {
     let mut builder = evdev::uinput::VirtualDeviceBuilder::new()?.name(VIRTUAL_NAME);
-    if let Some(keys) = dev.supported_keys() {
-        let set: evdev::AttributeSet<evdev::Key> = keys.iter().collect();
-        builder = builder.with_keys(&set)?;
-    }
+    let keys = virtual_key_set(dev.supported_keys());
+    builder = builder.with_keys(&keys)?;
     {
         let props: evdev::AttributeSet<evdev::PropType> = dev.properties().iter().collect();
         builder = builder.with_properties(&props)?;
@@ -731,7 +754,7 @@ fn device_loop(
                         }
                     }
                     if let Some(v) = virt.as_mut() {
-                        release_all_virtual(v);
+                        release_all_virtual(v, recognizer.current_slot());
                     }
                     shared.executor.cancel_active_gesture();
                     if virt.is_some() {
@@ -764,7 +787,7 @@ fn device_loop(
             st.mode = FrameMode::Forward;
             st.buffer.clear();
             if let Some(v) = virt.as_mut() {
-                release_all_virtual(v);
+                release_all_virtual(v, recognizer.current_slot());
             }
             *shared.frame_mode.lock().unwrap() = "forward".to_string();
             log("frame-mode watchdog: released stuck buffer/suppress");
@@ -1203,6 +1226,41 @@ async fn build_dbus_connection(
     // into a static (the process runs until signalled).
     Box::leak(Box::new(_conn));
     Ok(())
+}
+
+#[cfg(test)]
+mod virtual_release_tests {
+    use super::{virtual_key_set, virtual_release_events, ABS_MT_SLOT};
+
+    #[test]
+    fn release_frame_releases_tool_keys_and_restores_physical_slot() {
+        let physical_slot = 4;
+        let events = virtual_release_events(physical_slot);
+
+        for code in [330, 325, 328, 333, 334, 335] {
+            assert!(
+                events
+                    .iter()
+                    .any(|event| event.t == 1 && event.c == code && event.v == 0),
+                "key code {code} was not released"
+            );
+        }
+
+        let last_slot = events
+            .iter()
+            .rev()
+            .find(|event| event.t == 3 && event.c == ABS_MT_SLOT)
+            .expect("release frame should select an MT slot");
+        assert_eq!(last_slot.v, physical_slot);
+    }
+
+    #[test]
+    fn virtual_device_advertises_releasable_touch_keys() {
+        let keys = virtual_key_set(None);
+        for code in [330, 325, 328, 333, 334, 335] {
+            assert!(keys.contains(evdev::Key(code)));
+        }
+    }
 }
 
 #[cfg(test)]
