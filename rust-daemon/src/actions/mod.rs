@@ -175,6 +175,10 @@ impl Executor {
     pub fn set_desktop(&self, d: String) {
         *self.desktop.lock().unwrap() = d;
     }
+    #[cfg(test)]
+    pub(super) fn desktop_preset(&self) -> String {
+        self.desktop.lock().unwrap().clone()
+    }
     async fn run(
         self: &Arc<Self>,
         action: &str,

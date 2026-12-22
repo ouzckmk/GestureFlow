@@ -130,6 +130,17 @@ fn load_config_strict(path: &Path) -> Option<Config> {
     }
 }
 
+fn reload_without_device(shared: &Shared) -> bool {
+    if let Some(nc) = load_config_strict(&shared.config_path) {
+        shared.executor.set_desktop(nc.desktop_preset.clone());
+        *shared.cfg.write().unwrap() = nc;
+        log("config reloaded (no device connected)");
+        true
+    } else {
+        false
+    }
+}
+
 fn rss_kb() -> u64 {
     match std::fs::read_to_string(format!("/proc/{}/status", std::process::id())) {
         Ok(text) => text
@@ -1186,19 +1197,11 @@ struct DaemonApi {
 #[zbus::interface(name = "io.github.GestureFlow.Daemon")]
 impl DaemonApi {
     async fn reload(&self) -> bool {
-        match std::fs::read_to_string(&self.shared.config_path) {
-            Ok(text) => {
-                if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
-                    self.shared.reload_requested.store(true, Ordering::Relaxed);
-                    true
-                } else {
-                    false
-                }
-            }
-            Err(_) => {
-                self.shared.reload_requested.store(true, Ordering::Relaxed);
-                true
-            }
+        if load_config_strict(&self.shared.config_path).is_some() {
+            self.shared.reload_requested.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
         }
     }
 
@@ -1459,10 +1462,7 @@ async fn main() {
         std::thread::spawn(move || loop {
             let (dev_path, mut dev) = loop {
                 if shared2.reload_requested.swap(false, Ordering::Relaxed) {
-                    if let Some(nc) = load_config_strict(&shared2.config_path) {
-                        *shared2.cfg.write().unwrap() = nc;
-                        log("config reloaded (no device connected)");
-                    }
+                    reload_without_device(&shared2);
                 }
                 let cfg_now = shared2.cfg.read().unwrap().clone();
                 let forced = forced0.clone().or_else(|| cfg_now.device.path.clone());
@@ -1760,6 +1760,76 @@ mod status_tests {
         );
         let _ = std::fs::remove_file(&bad);
         let _ = std::fs::remove_file(&good);
+    }
+
+    #[tokio::test]
+    async fn reload_rejects_unreadable_or_invalid_config_and_accepts_valid_config() {
+        let config_path = std::env::temp_dir().join(format!(
+            "gestureflow-test-reload-missing-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&config_path);
+        let shared = Arc::new(Shared {
+            cfg: RwLock::new(Config::default()),
+            config_path: config_path.clone(),
+            device_path: Mutex::new(None),
+            device_name: Mutex::new(None),
+            started: Instant::now(),
+            recognized: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            io_calls: AtomicU64::new(0),
+            busy: AtomicBool::new(false),
+            frame_mode: Mutex::new("forward".into()),
+            reload_requested: AtomicBool::new(false),
+            physical_active: AtomicBool::new(false),
+            last_gesture: Mutex::new(None),
+            executor: Executor::new(None).await,
+            conn: None,
+        });
+        let api = DaemonApi {
+            shared: shared.clone(),
+        };
+
+        assert!(!api.reload().await);
+        assert!(!shared.reload_requested.load(Ordering::Relaxed));
+        std::fs::write(&config_path, "{invalid json").unwrap();
+        assert!(!api.reload().await);
+        assert!(!shared.reload_requested.load(Ordering::Relaxed));
+        std::fs::write(&config_path, r#"{"enabled":false}"#).unwrap();
+        assert!(api.reload().await);
+        assert!(shared.reload_requested.load(Ordering::Relaxed));
+        let _ = std::fs::remove_file(config_path);
+    }
+
+    #[tokio::test]
+    async fn reload_without_device_updates_executor_desktop_preset() {
+        let config_path = std::env::temp_dir().join(format!(
+            "gestureflow-test-no-device-reload-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&config_path, r#"{"desktop_preset":"gnome"}"#).unwrap();
+        let shared = Shared {
+            cfg: RwLock::new(Config::default()),
+            config_path: config_path.clone(),
+            device_path: Mutex::new(None),
+            device_name: Mutex::new(None),
+            started: Instant::now(),
+            recognized: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            io_calls: AtomicU64::new(0),
+            busy: AtomicBool::new(false),
+            frame_mode: Mutex::new("forward".into()),
+            reload_requested: AtomicBool::new(false),
+            physical_active: AtomicBool::new(false),
+            last_gesture: Mutex::new(None),
+            executor: Executor::new(None).await,
+            conn: None,
+        };
+
+        assert!(reload_without_device(&shared));
+        assert_eq!(shared.cfg.read().unwrap().desktop_preset, "gnome");
+        assert_eq!(shared.executor.desktop_preset(), "gnome");
+        let _ = std::fs::remove_file(config_path);
     }
 
     #[tokio::test]
