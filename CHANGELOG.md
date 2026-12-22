@@ -5,7 +5,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-22
+
+### Fixed
+
+- The systemd user unit is now wanted by `graphical-session.target`
+  without pulling that target in from `default.target`, avoiding the
+  reported GNOME/GDM login loop.
+
+### Upgrade note
+
+- If upgrading from v1.4.1, run
+  `systemctl --user daemon-reload && systemctl --user reenable --now gestureflow`
+  to remove the old `default.target.wants` link.
+
 ## [1.4.1] - 2026-12-09
+
+### Known issue
+
+- The systemd user unit shipped in v1.4.1 can start
+  `graphical-session.target` too early during GDM login and cause a login
+  loop. After upgrading, run
+  `systemctl --user daemon-reload && systemctl --user reenable --now gestureflow`.
 
 ### Added
 
