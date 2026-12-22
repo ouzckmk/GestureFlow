@@ -1,18 +1,61 @@
 """Gestures tab: finger-count pages, directions and corner double-taps."""
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from ..models import FINGER_COUNTS
 from .common import (
     ACTION_LABELS,
+    CONTINUOUS_ACTIONS,
     binding_summary,
     combo_row,
+    compact_gesture,
+    gesture_segment,
     preserved_extras,
+    split_last_gesture,
 )
 from .editor import ActionEditor
 
 ACTION_KEYS = list(ACTION_LABELS)
 INVALID_INDEX = 4294967295
+HIGHLIGHT_MS = 1500
+REPEAT_DEFAULT_ACTIONS = frozenset(CONTINUOUS_ACTIONS) | {"app_next", "app_prev"}
+STEP_DEFAULTS = {"app_next": 260, "app_prev": 260}
+
+
+def binding_notes(binding):
+    """Show only binding details and fine-tuning that differ from defaults."""
+    b = binding or {}
+    action = b.get("action", "none")
+    parts = []
+    if b.get("command"):
+        parts.append(b["command"])
+    if b.get("shortcut"):
+        parts.append(b["shortcut"])
+    if b.get("app_name") or b.get("app_id"):
+        parts.append(b.get("app_name") or b.get("app_id"))
+    if b.get("workspace"):
+        parts.append(f"Workspace {b['workspace']}")
+    repeat = bool(b.get("repeat"))
+    mode = b.get("step_mode") or "continuous"
+    if mode == "once":
+        parts.append("Once")
+    elif repeat and action not in REPEAT_DEFAULT_ACTIONS:
+        parts.append("Repeat")
+    elif not repeat and action in REPEAT_DEFAULT_ACTIONS:
+        parts.append("Repeat off")
+    gain = b.get("gain")
+    if gain not in (None, 1.0):
+        parts.append(f"gain {gain}×")
+    if b.get("repeat_ms"):
+        parts.append(f"repeat {b['repeat_ms']} ms")
+    if mode == "step":
+        step_px = b.get("step_px", 240)
+        default_step = STEP_DEFAULTS.get(action)
+        if default_step is None or step_px != default_step:
+            parts.append(f"Step {step_px}")
+    elif mode == "continuous" and action in STEP_DEFAULTS:
+        parts.append("Continuous")
+    return " • ".join(parts)
 
 
 class GesturesMixin:
@@ -21,6 +64,7 @@ class GesturesMixin:
 
         seg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         seg_box.add_css_class("linked")
+        seg_box.set_halign(Gtk.Align.CENTER)
         prev = None
         for seg in list(FINGER_COUNTS) + ["corners"]:
             label = f"{seg}F" if isinstance(seg, int) else "Corners"
@@ -33,16 +77,34 @@ class GesturesMixin:
             seg_box.append(btn)
             self._segments[seg] = btn
 
-        top_row = Adw.ActionRow(title="")
-        top_row.add_prefix(seg_box)
         swap_btn = Gtk.Button(icon_name="object-flip-horizontal-symbolic")
         swap_btn.set_tooltip_text("Reverse directions for this section")
         swap_btn.add_css_class("flat")
         swap_btn.set_valign(Gtk.Align.CENTER)
         swap_btn.connect("clicked", lambda _b: self._on_global_swap())
-        top_row.add_suffix(swap_btn)
-        top_group = Adw.PreferencesGroup(title="Gestures")
-        top_group.add(top_row)
+
+        top_group = Adw.PreferencesGroup()
+        top_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        top_box.set_margin_top(12)
+        top_box.set_margin_bottom(12)
+        top_box.set_margin_start(16)
+        top_box.set_margin_end(16)
+
+        self._live_label = Gtk.Label(label="Last gesture: —", xalign=0.5)
+        self._live_label.set_halign(Gtk.Align.CENTER)
+        self._live_label.set_justify(Gtk.Justification.CENTER)
+        self._live_label.set_wrap(True)
+        self._live_label.add_css_class("dim-label")
+        top_box.append(self._live_label)
+
+        selector_bar = Gtk.CenterBox()
+        selector_bar.set_hexpand(True)
+        selector_bar.set_center_widget(seg_box)
+        swap_btn.set_halign(Gtk.Align.END)
+        selector_bar.set_end_widget(swap_btn)
+        top_box.append(selector_bar)
+
+        top_group.add(top_box)
         page.add(top_group)
 
         self._segment_groups = {}
@@ -85,31 +147,25 @@ class GesturesMixin:
     # -- rows ---------------------------------------------------------------
 
     def _row_subtitle(self, binding):
-        b = binding or {}
-        parts = []
-        if b.get("command"):
-            parts.append(b["command"])
-        if b.get("shortcut"):
-            parts.append(b["shortcut"])
-        if b.get("app_name") or b.get("app_id"):
-            parts.append(b.get("app_name") or b.get("app_id"))
-        if b.get("workspace"):
-            parts.append(f"Workspace {b['workspace']}")
-        if b.get("gain") not in (None, 1.0):
-            parts.append(f"gain {b['gain']}×")
-        if b.get("repeat_ms"):
-            parts.append(f"repeat {b['repeat_ms']} ms")
-        if b.get("step_mode") == "step":
-            parts.append(f"Step {b.get('step_px', 240)}")
-        elif b.get("step_mode") == "once":
-            parts.append("Once")
-        if b.get("repeat"):
-            parts.append("Repeat")
-        return " • ".join(parts)
+        return binding_notes(binding)
 
-    def _direction_row(self, key, label):
+    def _direction_row(self, key, label, icon_name=None):
         row = combo_row(
             label, list(ACTION_LABELS.values()), tooltip_text=key)
+        if icon_name:
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_valign(Gtk.Align.CENTER)
+            row.add_prefix(icon)
+
+        mark = Gtk.Image.new_from_icon_name("object-select-symbolic")
+        mark.add_css_class("accent")
+        mark.set_valign(Gtk.Align.CENTER)
+        mark.set_visible(False)
+        row.add_suffix(mark)
+        marks = getattr(self, "_row_marks", None)
+        if marks is None:
+            marks = self._row_marks = {}
+        marks[key] = mark
 
         play = Gtk.Button(icon_name="media-playback-start-symbolic")
         play.add_css_class("flat")
@@ -132,16 +188,16 @@ class GesturesMixin:
     def _build_finger_group(self, n):
         group = Adw.PreferencesGroup(title=f"{n} Fingers")
         rows_def = [
-            (f"swipe_{n}_left", "Swipe Left"),
-            (f"swipe_{n}_right", "Swipe Right"),
-            (f"swipe_{n}_up", "Swipe Up"),
-            (f"swipe_{n}_down", "Swipe Down"),
-            (f"pinch_{n}_in", "Pinch In"),
-            (f"pinch_{n}_out", "Pinch Out"),
-            (f"tap_{n}", "Tap"),
+            (f"swipe_{n}_left", "Swipe Left", "go-previous-symbolic"),
+            (f"swipe_{n}_right", "Swipe Right", "go-next-symbolic"),
+            (f"swipe_{n}_up", "Swipe Up", "go-up-symbolic"),
+            (f"swipe_{n}_down", "Swipe Down", "go-down-symbolic"),
+            (f"pinch_{n}_in", "Pinch In", "zoom-out-symbolic"),
+            (f"pinch_{n}_out", "Pinch Out", "zoom-in-symbolic"),
+            (f"tap_{n}", "Tap", None),
         ]
-        for key, label in rows_def:
-            group.add(self._direction_row(key, label))
+        for key, label, icon_name in rows_def:
+            group.add(self._direction_row(key, label, icon_name))
         return group
 
     def _build_corners_group(self):
@@ -171,10 +227,101 @@ class GesturesMixin:
                 idx = ACTION_KEYS.index(target) if target in ACTION_KEYS else 0
                 if row.get_selected() != idx:
                     row.set_selected(idx)
-                subtitle = self._row_subtitle(b)
-                row.set_subtitle(subtitle)
+                row.set_subtitle(self._row_subtitle(b))
+                row.set_opacity(0.55 if target in (None, "none") else 1.0)
         finally:
             self._refreshing = False
+
+    # -- live gesture feedback ---------------------------------------------
+
+    def _handle_live_gesture_status(self, data):
+        if not isinstance(data, dict):
+            return
+        raw = data.get("last_gesture")
+        dispatched = data.get("dispatched")
+        if not getattr(self, "_live_gesture_initialized", False):
+            self._live_gesture_initialized = True
+            self._live_gesture_raw = raw
+            self._live_dispatched = dispatched
+            if raw:
+                self._set_live_label(raw)
+            return
+        if raw is None:
+            if getattr(self, "_live_gesture_raw", None) is not None:
+                self._live_gesture_raw = None
+                self._live_dispatched = dispatched
+                self._clear_gesture_highlight()
+                self._set_live_label(None)
+            return
+        if raw == getattr(self, "_live_gesture_raw", None) \
+                and dispatched == getattr(self, "_live_dispatched", None):
+            return
+        self._live_gesture_raw = raw
+        self._live_dispatched = dispatched
+        self._show_live_gesture(raw)
+
+    def _show_live_gesture(self, raw):
+        self._clear_gesture_highlight()
+        self._set_live_label(raw, active=True)
+        key, _action = split_last_gesture(raw)
+        if not key:
+            return
+        seg = gesture_segment(key)
+        if (seg is not None and getattr(self, "view_stack", None) is not None
+                and self.view_stack.get_visible_child_name() == "gestures"
+                and getattr(self, "_current_segment", None) != seg):
+            self._set_segment(seg)
+        row = getattr(self, "_row_combos", {}).get(key)
+        if row is not None:
+            row.add_css_class("accent")
+            self._highlighted_row = row
+        mark = getattr(self, "_row_marks", {}).get(key)
+        if mark is not None:
+            mark.set_visible(True)
+        self._highlighted_key = key
+        self._gesture_highlight_id = GLib.timeout_add(
+            HIGHLIGHT_MS, self._clear_gesture_highlight_timeout)
+
+    def _set_live_label(self, raw, active=False):
+        label = getattr(self, "_live_label", None)
+        if label is None:
+            return
+        if raw:
+            label.set_text(f"Last gesture: {compact_gesture(raw)}")
+        else:
+            label.set_text("Last gesture: —")
+        label.remove_css_class("dim-label")
+        label.remove_css_class("accent")
+        if active:
+            label.add_css_class("accent")
+        elif not raw:
+            label.add_css_class("dim-label")
+
+    def _clear_gesture_highlight_timeout(self):
+        self._gesture_highlight_id = 0
+        self._clear_gesture_highlight(remove_timeout=False)
+        return False
+
+    def _clear_gesture_highlight(self, remove_timeout=True):
+        if remove_timeout:
+            hid = getattr(self, "_gesture_highlight_id", 0)
+            if hid:
+                GLib.source_remove(hid)
+                self._gesture_highlight_id = 0
+        row = getattr(self, "_highlighted_row", None)
+        if row is not None:
+            row.remove_css_class("accent")
+            self._highlighted_row = None
+        key = getattr(self, "_highlighted_key", None)
+        if key:
+            mark = getattr(self, "_row_marks", {}).get(key)
+            if mark is not None:
+                mark.set_visible(False)
+            self._highlighted_key = None
+        label = getattr(self, "_live_label", None)
+        if label is not None:
+            label.remove_css_class("accent")
+        return False
 
     def _save_binding(self, key, binding):
         bindings = dict(self.cfg.get("bindings") or {})

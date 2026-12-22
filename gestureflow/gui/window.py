@@ -20,6 +20,8 @@ from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
 from .tabs_settings import SettingsMixin
 
+LIVE_POLL_MS = 400
+
 
 def _user_in_input_group():
     try:
@@ -102,6 +104,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._file_dialog = None
         self._import_dialog = None
         self._banner_action = "copy-input"
+        self._service_reachable = False
+        self._live_poll_busy = False
 
         self.view_stack = Adw.ViewStack()
         self.toast_overlay = Adw.ToastOverlay()
@@ -152,6 +156,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._add_window_actions()
         self._refresh_status()
         GLib.timeout_add(3000, self._refresh_status_cb)
+        GLib.timeout_add(LIVE_POLL_MS, self._live_poll_cb)
         if self._config_recovery_pending:
             self._offer_config_recovery()
 
@@ -453,6 +458,41 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             self._refresh_grab_switch()
         if not saved:
             return
+
+    # -- live gesture polling ---------------------------------------------
+
+    def _fetch_live_status(self):
+        """Lightweight GetStatus used for fast live-gesture feedback."""
+        proxy = self._proxy()
+        if proxy is None:
+            return None
+        try:
+            res = proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 500, None)
+            return json.loads(res.get_child_value(0).get_string())
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _poll_live_gesture(self):
+        if getattr(self, "_live_poll_busy", False):
+            return
+        if not getattr(self, "_service_reachable", False):
+            return
+        if self.view_stack.get_visible_child_name() != "gestures":
+            return
+        self._live_poll_busy = True
+
+        def finished(result):
+            self._live_poll_busy = False
+            if isinstance(result, Exception) or result is None:
+                self._service_reachable = False
+                return
+            self._handle_live_gesture_status(result)
+
+        run_in_background(self._fetch_live_status, finished)
+
+    def _live_poll_cb(self):
+        self._poll_live_gesture()
+        return True
 
     # -- D-Bus ---------------------------------------------------------------
 

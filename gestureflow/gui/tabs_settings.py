@@ -6,6 +6,30 @@ from .common import PRESETS, combo_row
 
 DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
 DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
+ADVANCED_FIELDS = (
+    ("swipe_start_px", "Swipe start threshold", "px"),
+    ("swipe_step_px", "Swipe step", "px"),
+    ("swipe_min_repeat_ms", "Minimum repeat interval", "ms"),
+    ("tap_max_ms", "Tap max duration", "ms"),
+    ("tap_max_move_px", "Tap max movement", "px"),
+    ("corner_double_ms", "Corner double-tap window", "ms"),
+    ("pinch_start_ratio", "Pinch start ratio", ""),
+    ("pinch_step_ratio", "Pinch step ratio", ""),
+)
+
+
+def _format_threshold(value, unit):
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        text = f"{value:g}"
+    else:
+        text = str(value)
+    return f"{text} {unit}" if unit else text
+
+
+def preset_subtitle(preset):
+    return preset["desc"]
 
 
 class SettingsMixin:
@@ -19,7 +43,7 @@ class SettingsMixin:
             p = PRESETS[name]
             row = Adw.ActionRow(
                 title=p["label"],
-                subtitle=f"{p['desc']} • {p['summary']}",
+                subtitle=preset_subtitle(p),
             )
             if prev is None:
                 check = Gtk.CheckButton()
@@ -40,6 +64,22 @@ class SettingsMixin:
         )
         self._preset_custom.set_visible(False)
         speed_group.add(self._preset_custom)
+
+        self._advanced_expander = Adw.ExpanderRow(
+            title="Advanced",
+            subtitle="Technical thresholds for the active preset",
+        )
+        self._advanced_values = {}
+        for field, label, unit in ADVANCED_FIELDS:
+            adv_row = Adw.ActionRow(title=label)
+            value = Gtk.Label(label="-", xalign=1)
+            value.set_valign(Gtk.Align.CENTER)
+            value.add_css_class("numeric")
+            value.add_css_class("dim-label")
+            adv_row.add_suffix(value)
+            self._advanced_expander.add_row(adv_row)
+            self._advanced_values[field] = (value, unit)
+        speed_group.add(self._advanced_expander)
         page.add(speed_group)
 
         desk_group = Adw.PreferencesGroup(title="Desktop Environment")
@@ -117,6 +157,13 @@ class SettingsMixin:
             self._preset_refreshing = False
         if hasattr(self, "_preset_custom"):
             self._preset_custom.set_visible(active == "ozel")
+        self._refresh_advanced()
+
+    def _refresh_advanced(self):
+        values = getattr(self, "_advanced_values", {})
+        rec = self.cfg.get("recognizer") or {}
+        for field, (label, unit) in values.items():
+            label.set_text(_format_threshold(rec.get(field), unit))
 
     def _on_preset_toggled(self, radio, name):
         if radio.get_active() and not getattr(self, "_preset_refreshing", False):

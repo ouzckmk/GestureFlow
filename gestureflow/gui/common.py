@@ -4,6 +4,8 @@ import threading
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from ..models import FINGER_COUNTS, parse_gesture_key
+
 APP_NAME = "GestureFlow"
 DBUS_NAME = "io.github.GestureFlow.Daemon"
 DBUS_PATH = "/io/github/GestureFlow/Daemon"
@@ -144,6 +146,62 @@ def binding_summary(binding):
         extra = str(binding.get("workspace", 1))
     rep = " ⟳" if binding.get("repeat") else ""
     return (label + (f"\n{extra}" if extra else "") + rep)
+
+
+def split_last_gesture(value):
+    """Split a GetStatus 'key -> action' value into its two parts."""
+    if not value:
+        return None, None
+    parts = [part.strip() for part in str(value).split("->", 1)]
+    if len(parts) != 2 or not parts[0]:
+        return None, None
+    return parts[0], parts[1]
+
+
+def gesture_segment(key):
+    """Return the Gestures-tab segment for a gesture key."""
+    if not key:
+        return None
+    if key.startswith(("cornerdbl_", "corner_")):
+        return "corners"
+    parsed = parse_gesture_key(key)
+    if parsed is None:
+        return None
+    kind, fingers, _direction = parsed
+    if kind in ("swipe", "pinch", "tap") and fingers in FINGER_COUNTS:
+        return fingers
+    return None
+
+
+def gesture_key_label(key):
+    """Short human label for a gesture key, e.g. '4F Right'."""
+    bits = key.split("_")
+    if key.startswith("swipe_") and len(bits) == 3:
+        return f"{bits[1]}F {bits[2].capitalize()}"
+    if key.startswith("pinch_") and len(bits) == 3:
+        return f"{bits[1]}F Pinch {bits[2].capitalize()}"
+    if key.startswith("tap_") and len(bits) == 2:
+        return f"{bits[1]}F Tap"
+    if key.startswith("cornerdbl_") and len(bits) == 3:
+        return f"Corner Double-Tap {bits[1].title()}-{bits[2].title()}"
+    if key.startswith("corner_") and len(bits) == 4:
+        return f"{bits[1]}F Corner {bits[2].title()}-{bits[3].title()}"
+    return key
+
+
+def compact_gesture(value):
+    """Format a GetStatus last_gesture value for the live gesture readout.
+
+    Example: 'swipe_4_right -> volume_up' becomes '4F Right → Volume Up'.
+    """
+    key, action = split_last_gesture(value)
+    if key is None:
+        return str(value) if value else "-"
+    if action in (None, "none"):
+        label = "Unassigned"
+    else:
+        label = ACTION_LABELS.get(action, action)
+    return f"{gesture_key_label(key)} → {label}"
 
 def list_apps():
     apps = []
