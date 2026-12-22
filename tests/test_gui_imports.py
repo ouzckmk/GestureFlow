@@ -109,6 +109,9 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("Last Gesture", service_src)
         self.assertIn("last_gesture", service_src)
 
+        self.assertIn("_udev_fix_command", window_src)
+        self.assertIn("_packaged_udev_rule", window_src)
+
         gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
         self.assertIn("Adw.AlertDialog", gestures_src)
         self.assertIn('heading="Run test gesture?"', gestures_src)
@@ -380,6 +383,28 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(
             _human_gesture("cornerdbl_top_left -> window_close"),
             "Corner Double-Tap Top-Left → Close Window")
+
+    def test_udev_fix_command_installs_rule_and_restarts_service(self):
+        from gestureflow.gui.window import _packaged_udev_rule, _udev_fix_command
+
+        rule = _packaged_udev_rule()
+        self.assertIsNotNone(rule)
+        self.assertTrue(rule.endswith("99-gestureflow.rules"))
+        cmd = _udev_fix_command(rule)
+        self.assertIn("sudo install -m 644", cmd)
+        self.assertIn("/etc/udev/rules.d/99-gestureflow.rules", cmd)
+        self.assertIn("/etc/modules-load.d/gestureflow.conf", cmd)
+        self.assertIn("udevadm control --reload-rules", cmd)
+        self.assertIn("modprobe uinput", cmd)
+        self.assertIn("udevadm trigger", cmd)
+        self.assertIn("systemctl --user restart gestureflow.service", cmd)
+
+        spaced = _udev_fix_command("/tmp/rule with space")
+        self.assertIn("'/tmp/rule with space'", spaced)
+        fallback = _udev_fix_command(None)
+        self.assertNotIn("install -m 644", fallback)
+        self.assertIn("/etc/modules-load.d/gestureflow.conf", fallback)
+        self.assertIn("udevadm control --reload-rules", fallback)
 
     def test_import_plan_summary_and_confirmation(self):
         from gestureflow.gui.window import _import_plan

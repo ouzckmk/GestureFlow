@@ -40,6 +40,8 @@ contents:
     dst: /usr/lib/systemd/user/gestureflow.service
   - src: data/99-gestureflow.rules
     dst: /usr/lib/udev/rules.d/99-gestureflow.rules
+  - src: data/gestureflow-modules.conf
+    dst: /usr/lib/modules-load.d/gestureflow.conf
   - src: config/default.json
     dst: /usr/share/gestureflow/config/default.json
   - src: README.md

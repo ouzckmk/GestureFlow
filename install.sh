@@ -40,29 +40,121 @@ echo "Building Rust daemon (cargo build --release)..."
 (cd "$PROJECT_DIR/rust-daemon" && "$CARGO_BIN" build --release)
 echo "Rust daemon ready."
 
-# 5) systemd user unit
+# 5) systemd user unit (use the stable wrapper path, quoted for spaces)
 mkdir -p "$UNIT_DIR"
-sed "s#__PROJECT_DIR__#$PROJECT_DIR#g" "$UNIT_SRC" > "$UNIT_DIR/gestureflow.service"
+sed "s#^ExecStart=.*#ExecStart=\"$BIN_DIR/gestureflow-daemon\"#" "$UNIT_SRC" > "$UNIT_DIR/gestureflow.service"
 
 # 6) Desktop entry + icon
 mkdir -p "$APPS_DIR" "$ICON_DIR"
 sed "s#__GUI_BIN__#$BIN_DIR/gestureflow-gui#g" "$PROJECT_DIR/data/gestureflow.desktop" > "$APPS_DIR/gestureflow.desktop"
 cp "$PROJECT_DIR/data/gestureflow.svg" "$ICON_DIR/gestureflow.svg"
 
-# 7) Permission checks (evdev read + uinput write need the `input` group;
-#    on some distros /dev/uinput is root-only and needs a udev rule)
-if ! id -nG "$USER" | grep -qw input; then
-  echo "WARNING: user '$USER' is not in the 'input' group; touchpad events cannot be read."
-  echo "         Fix: sudo usermod -aG input $USER  (then log out and back in)"
-fi
-if [ ! -w /dev/uinput ]; then
-  echo "WARNING: /dev/uinput is not writable (virtual keyboard/device may fail)."
-  echo "         Fix: sudo install -m 644 $PROJECT_DIR/data/99-gestureflow.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
+# 7) Permissions: evdev read + uinput write need the `input` group;
+#    on some distros /dev/uinput is root-only and needs a udev rule
+TARGET_USER=$(id -un)
+if [ "$(id -u)" -eq 0 ]; then
+  PRIV=""
+elif command -v sudo >/dev/null 2>&1; then
+  PRIV="sudo"
+elif command -v doas >/dev/null 2>&1; then
+  PRIV="doas"
+else
+  PRIV=""
 fi
 
-# 8) Enable + start (reenable also removes any stale default.target.wants symlink)
+run_privileged() {
+  if [ -n "$PRIV" ]; then
+    "$PRIV" "$@"
+  else
+    "$@"
+  fi
+}
+
+user_in_input_group() {
+  id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx input
+}
+
+NEED_RELOGIN=0
+if ! user_in_input_group; then
+  echo "Adding '$TARGET_USER' to the 'input' group (may ask for your password)..."
+  if run_privileged usermod -aG input "$TARGET_USER"; then
+    NEED_RELOGIN=1
+    echo "  Added. Log out and back in for touchpad access."
+  else
+    echo "WARNING: could not add '$TARGET_USER' to the 'input' group."
+    echo "         Fix: sudo usermod -aG input $TARGET_USER  (then log out and back in)"
+  fi
+fi
+
+RULE_SRC="$PROJECT_DIR/data/99-gestureflow.rules"
+RULE_DST="/etc/udev/rules.d/99-gestureflow.rules"
+MODULES_SRC="$PROJECT_DIR/data/gestureflow-modules.conf"
+MODULES_DST="/etc/modules-load.d/gestureflow.conf"
+RULE_CHANGED=0
+if [ ! -f "$RULE_DST" ] || ! cmp -s "$RULE_SRC" "$RULE_DST"; then
+  echo "Installing udev rule to $RULE_DST (may ask for your password)..."
+  if run_privileged install -D -m 644 "$RULE_SRC" "$RULE_DST"; then
+    RULE_CHANGED=1
+  else
+    echo "WARNING: could not install the udev rule."
+    echo "         Fix: sudo install -m 644 \"$RULE_SRC\" \"$RULE_DST\""
+  fi
+fi
+
+MODULES_CHANGED=0
+if [ ! -f "$MODULES_DST" ] || ! cmp -s "$MODULES_SRC" "$MODULES_DST"; then
+  echo "Installing uinput autoload config to $MODULES_DST (may ask for your password)..."
+  if run_privileged install -D -m 644 "$MODULES_SRC" "$MODULES_DST"; then
+    MODULES_CHANGED=1
+  else
+    echo "WARNING: could not install the uinput module autoload config."
+    echo "         Fix: sudo install -m 644 \"$MODULES_SRC\" \"$MODULES_DST\""
+  fi
+fi
+
+if [ "$RULE_CHANGED" -eq 1 ] || [ "$MODULES_CHANGED" -eq 1 ] || [ ! -w /dev/uinput ]; then
+  echo "Reloading udev rules and loading the uinput kernel module..."
+  if command -v udevadm >/dev/null 2>&1; then
+    run_privileged udevadm control --reload-rules || {
+      echo "WARNING: could not reload udev rules."
+      echo "         Fix: sudo udevadm control --reload-rules"
+    }
+  else
+    echo "WARNING: udevadm not found; udev rules were not reloaded."
+  fi
+  if command -v modprobe >/dev/null 2>&1; then
+    run_privileged modprobe uinput || {
+      echo "WARNING: could not load the 'uinput' kernel module."
+      echo "         Fix: sudo modprobe uinput"
+    }
+  else
+    echo "WARNING: modprobe not found; load the 'uinput' module manually."
+  fi
+  if command -v udevadm >/dev/null 2>&1; then
+    run_privileged udevadm trigger || {
+      echo "WARNING: could not trigger udev events."
+      echo "         Fix: sudo udevadm trigger"
+    }
+    run_privileged udevadm settle --timeout=10 >/dev/null 2>&1 || true
+  fi
+fi
+
+if [ ! -w /dev/uinput ]; then
+  echo "WARNING: /dev/uinput is not writable yet."
+  if [ "$NEED_RELOGIN" -eq 1 ]; then
+    echo "         Log out and back in, then restart the service:"
+    echo "         systemctl --user restart gestureflow"
+  else
+    echo "         Check that '$TARGET_USER' is in the 'input' group, $RULE_DST exists,"
+    echo "         and the uinput module is loaded (lsmod | grep uinput)."
+  fi
+fi
+
+# 8) Enable + start (reenable removes stale default.target.wants symlinks;
+#    restart picks up new binaries and udev/uinput permissions)
 systemctl --user daemon-reload
-systemctl --user reenable --now gestureflow.service
+systemctl --user reenable gestureflow.service
+systemctl --user restart gestureflow.service
 
 echo ""
 echo "Installation complete. Status:"

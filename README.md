@@ -128,9 +128,12 @@ is removed:
 systemctl --user daemon-reload && systemctl --user reenable --now gestureflow
 ```
 
-If `/dev/uinput` is not writable after a source install, install the
-bundled udev rule from `data/99-gestureflow.rules` and reload udev. Then
-open **GestureFlow** from your app menu (or run `gestureflow-gui`).
+`./install.sh` installs the bundled udev rule from
+`data/99-gestureflow.rules`, configures the `uinput` module to load at
+boot, reloads udev and restarts the service automatically (it may ask
+for your sudo password). Then open **GestureFlow** from your app menu
+(or run `gestureflow-gui`). If `/dev/uinput` is still not writable, log
+out and back in (or rerun `./install.sh`) and check `ls -l /dev/uinput`.
 
 > **Standalone window managers (i3, Sway, Hyprland, etc.):** the service is
 > bound to `graphical-session.target`. If your window manager does not start

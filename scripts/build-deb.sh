@@ -28,6 +28,7 @@ mkdir -p "$LIB" \
          "$WORK/usr/share/gestureflow/config" \
          "$WORK/usr/share/doc/gestureflow" \
          "$WORK/usr/lib/systemd/user" \
+         "$WORK/usr/lib/modules-load.d" \
          "$WORK/lib/udev/rules.d" \
          "$WORK/DEBIAN"
 
@@ -55,10 +56,11 @@ install -m 644 "$ROOT_DIR/config/default.json" "$WORK/usr/share/gestureflow/conf
 install -m 644 "$ROOT_DIR/README.md" "$WORK/usr/share/doc/gestureflow/README.md"
 install -m 644 "$ROOT_DIR/LICENSE" "$WORK/usr/share/doc/gestureflow/copyright"
 
-# systemd user unit + udev rule
+# systemd user unit + udev rule + uinput autoload
 sed "s#__PROJECT_DIR__#/usr/lib/gestureflow#g; s#ExecStart=.*#ExecStart=/usr/bin/gestureflow-daemon#" \
   "$ROOT_DIR/systemd/gestureflow.service" > "$WORK/usr/lib/systemd/user/gestureflow.service"
 install -m 644 "$ROOT_DIR/data/99-gestureflow.rules" "$WORK/lib/udev/rules.d/99-gestureflow.rules"
+install -m 644 "$ROOT_DIR/data/gestureflow-modules.conf" "$WORK/usr/lib/modules-load.d/gestureflow.conf"
 
 cat > "$WORK/DEBIAN/control" <<EOF
 Package: gestureflow
@@ -83,6 +85,11 @@ cat > "$WORK/DEBIAN/postinst" <<'POSTINST'
 set -e
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules 2>/dev/null || true
+fi
+if command -v modprobe >/dev/null 2>&1; then
+  modprobe uinput 2>/dev/null || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
   udevadm trigger 2>/dev/null || true
 elif command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload >/dev/null 2>&1 || true

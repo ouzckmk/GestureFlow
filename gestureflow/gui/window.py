@@ -4,6 +4,7 @@ import grp
 import json
 import os
 import pwd
+import shlex
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -35,6 +36,39 @@ def _user_in_input_group():
     except (KeyError, OSError):
         pass
     return gid in gids
+
+
+def _packaged_udev_rule():
+    """Locate the bundled udev rule in source or package installs."""
+    project_dir = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    candidates = (
+        os.path.join(project_dir, "data", "99-gestureflow.rules"),
+        "/usr/lib/udev/rules.d/99-gestureflow.rules",
+        "/lib/udev/rules.d/99-gestureflow.rules",
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _udev_fix_command(rule_path):
+    """Shell command to install the udev rule and refresh the service."""
+    steps = []
+    if rule_path:
+        steps.append(
+            f"sudo install -m 644 {shlex.quote(rule_path)} "
+            "/etc/udev/rules.d/99-gestureflow.rules")
+    steps.extend([
+        "printf 'uinput\\n' | sudo tee "
+        "/etc/modules-load.d/gestureflow.conf >/dev/null",
+        "sudo udevadm control --reload-rules",
+        "(sudo modprobe uinput || true)",
+        "sudo udevadm trigger",
+        "systemctl --user restart gestureflow.service",
+    ])
+    return " && ".join(steps)
 
 
 def _import_plan(current_cfg, new_cfg):
@@ -213,7 +247,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             self._toast("Command copied")
         elif kind == "copy-udev":
             self.get_clipboard().set(
-                "sudo udevadm control --reload-rules && sudo udevadm trigger")
+                _udev_fix_command(_packaged_udev_rule()))
             self._toast("Command copied")
         elif kind == "start-service":
             Gio.Subprocess.new(

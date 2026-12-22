@@ -51,6 +51,36 @@ class SystemdUnitTest(unittest.TestCase):
         )
         self.assertIn("libc6 >= 2.39", readme)
 
+    def test_source_installer_installs_udev_rule_and_quotes_unit_execstart(self):
+        installer = self._read("install.sh")
+        checked = subprocess.run(
+            ["sh", "-n", os.path.join(ROOT, "install.sh")],
+            check=False, capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertIn('RULE_DST="/etc/udev/rules.d/99-gestureflow.rules"', installer)
+        self.assertIn('MODULES_DST="/etc/modules-load.d/gestureflow.conf"', installer)
+        self.assertIn("udevadm control --reload-rules", installer)
+        self.assertIn("modprobe uinput", installer)
+        self.assertIn("udevadm trigger", installer)
+        self.assertIn("usermod -aG input", installer)
+        self.assertIn(
+            r'ExecStart=\"$BIN_DIR/gestureflow-daemon\"', installer)
+        self.assertNotIn("REENABLE_LEGACY", installer)
+
+    def test_packages_install_udev_rule_and_uinput_autoload(self):
+        build_script = self._read("scripts/build-deb.sh")
+        nfpm = self._read("packaging/nfpm.yaml")
+        postinstall = self._read("packaging/postinstall.sh")
+        modules = self._read("data/gestureflow-modules.conf")
+
+        self.assertEqual(modules.strip(), "uinput")
+        self.assertIn("/usr/lib/modules-load.d/gestureflow.conf", build_script)
+        self.assertIn("data/gestureflow-modules.conf", build_script)
+        self.assertIn("modprobe uinput", build_script)
+        self.assertIn("/usr/lib/modules-load.d/gestureflow.conf", nfpm)
+        self.assertIn("postinstall: packaging/postinstall.sh", nfpm)
+        self.assertIn("modprobe uinput", postinstall)
+
     def test_pactl_provider_is_required_by_binary_packages(self):
         build_script = self._read("scripts/build-deb.sh")
         nfpm = self._read("packaging/nfpm.yaml")
