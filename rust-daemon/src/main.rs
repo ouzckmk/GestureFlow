@@ -868,6 +868,19 @@ fn device_loop(
     };
     let mut st = LoopState::new();
     let mut virt = virt;
+    match read_device_snapshot(&dev) {
+        Ok(snapshot) => {
+            recognizer.resync(snapshot.current_slot, &snapshot.slots);
+            st.prev_n = recognizer.active_count();
+            shared
+                .physical_active
+                .store(st.prev_n > 0, Ordering::Relaxed);
+            if let Some(v) = virt.as_mut() {
+                write_frame(v, &virtual_snapshot_events(&snapshot));
+            }
+        }
+        Err(e) => log(&format!("initial device-state snapshot unavailable: {e}")),
+    }
     let ctx = LoopCtx {
         shared: &shared,
         cmd_tx: &cmd_tx,

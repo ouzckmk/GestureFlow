@@ -427,7 +427,6 @@ impl Recognizer {
                             distance: 0.0,
                             timestamp_ms: ts,
                         });
-                        self.prune_slots();
                         self.recognized += events.len() as u64;
                         return events;
                     }
@@ -461,13 +460,8 @@ impl Recognizer {
                 });
             }
         }
-        self.prune_slots();
         self.recognized += events.len() as u64;
         events
-    }
-
-    fn prune_slots(&mut self) {
-        self.slots.retain(|_, s| s.tracking_id >= 0);
     }
 
     pub fn poll(&mut self, now_ms: f64) -> Vec<GestureEvent> {
@@ -964,6 +958,29 @@ mod tests {
 
         assert_eq!(rec.active_count(), 1);
         assert_eq!(rec.current_slot(), 4);
+    }
+
+    #[test]
+    fn reused_slot_keeps_position_when_kernel_omits_unchanged_axes() {
+        let mut rec = Recognizer::new(RecCfg::default());
+        rec.feed(EV_ABS, ABS_MT_SLOT, 2, 0.0);
+        rec.feed(EV_ABS, ABS_MT_TRACKING_ID, 8, 0.0);
+        rec.feed(EV_ABS, ABS_MT_POSITION_X, 1200, 0.0);
+        rec.feed(EV_ABS, ABS_MT_POSITION_Y, 800, 0.0);
+        rec.feed(EV_SYN, SYN_REPORT, 0, 16.0);
+
+        rec.feed(EV_ABS, ABS_MT_TRACKING_ID, -1, 20.0);
+        rec.feed(EV_SYN, SYN_REPORT, 0, 32.0);
+        rec.feed(EV_SYN, SYN_REPORT, 0, 48.0);
+
+        rec.feed(EV_ABS, ABS_MT_SLOT, 2, 52.0);
+        rec.feed(EV_ABS, ABS_MT_TRACKING_ID, 9, 52.0);
+        rec.feed(EV_SYN, SYN_REPORT, 0, 64.0);
+
+        assert_eq!(
+            rec.active_points(),
+            vec![(rec.norm_x(1200), rec.norm_y(800))]
+        );
     }
 
     #[test]
