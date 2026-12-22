@@ -92,7 +92,8 @@ sudo dnf install ./gestureflow-*.x86_64.rpm
 # openSUSE: sudo zypper install ./gestureflow-*.x86_64.rpm
 ```
 
-**Arch Linux (PKGBUILD):**
+**Arch Linux:** GestureFlow is not yet available in the AUR, so it cannot
+currently be installed with `yay` or `paru`. Build from the repository PKGBUILD:
 
 ```bash
 git clone https://github.com/ouzckmk/GestureFlow.git
