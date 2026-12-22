@@ -1,11 +1,12 @@
 //! Config loading/merging mirroring the Python implementation:
-//! user JSON is validated and merged over defaults; unknown/invalid
-//! entries are dropped. Saving is atomic (tmp + rename).
+//! user JSON is validated and merged over defaults. Unknown fields are
+//! retained in the raw document when changed values are saved.
 
 use crate::recognizer::RecCfg;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub fn default_config_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
@@ -219,6 +220,94 @@ fn fnum(v: &serde_json::Value) -> Option<f64> {
     v.as_f64().filter(|x| x.is_finite())
 }
 
+/// Apply binding changes while retaining raw fields and future gesture keys.
+fn merge_changed_bindings(
+    existing: Option<&serde_json::Value>,
+    baseline: &serde_json::Value,
+    updated: &serde_json::Value,
+) -> serde_json::Value {
+    let (Some(baseline_map), Some(updated_map)) = (baseline.as_object(), updated.as_object())
+    else {
+        return updated.clone();
+    };
+    let Some(existing_map) = existing.and_then(serde_json::Value::as_object) else {
+        return updated.clone();
+    };
+    let mut merged = existing_map.clone();
+    for (key, old_binding) in baseline_map {
+        let new_binding = updated_map.get(key);
+        if Some(old_binding) == new_binding {
+            continue;
+        }
+        match new_binding {
+            None => {
+                merged.remove(key);
+            }
+            Some(new_binding) => {
+                let raw_binding = merged.get(key).cloned().unwrap_or(serde_json::Value::Null);
+                merged.insert(
+                    key.clone(),
+                    merge_changed_fields(&raw_binding, old_binding, new_binding),
+                );
+            }
+        }
+    }
+    for (key, new_binding) in updated_map {
+        if !baseline_map.contains_key(key) {
+            merged.insert(key.clone(), new_binding.clone());
+        }
+    }
+    serde_json::Value::Object(merged)
+}
+
+/// Patch only serialized values changed from the validated raw baseline.
+fn merge_changed_fields(
+    existing: &serde_json::Value,
+    baseline: &serde_json::Value,
+    updated: &serde_json::Value,
+) -> serde_json::Value {
+    let (Some(baseline_map), Some(updated_map)) = (baseline.as_object(), updated.as_object())
+    else {
+        return updated.clone();
+    };
+    let existing_map = existing.as_object();
+    let mut merged = existing_map.cloned().unwrap_or_default();
+    for (key, new_value) in updated_map {
+        let old_value = baseline_map.get(key);
+        if old_value == Some(new_value) {
+            continue;
+        }
+        let merged_value = if key == "bindings" {
+            if let Some(old_value) = old_value {
+                merge_changed_bindings(
+                    existing_map.and_then(|map| map.get(key)),
+                    old_value,
+                    new_value,
+                )
+            } else {
+                new_value.clone()
+            }
+        } else if let Some(old_value) = old_value.filter(|value| value.is_object()) {
+            merge_changed_fields(
+                existing_map
+                    .and_then(|map| map.get(key))
+                    .unwrap_or(&serde_json::Value::Null),
+                old_value,
+                new_value,
+            )
+        } else {
+            new_value.clone()
+        };
+        merged.insert(key.clone(), merged_value);
+    }
+    for key in baseline_map.keys() {
+        if !updated_map.contains_key(key) {
+            merged.remove(key);
+        }
+    }
+    serde_json::Value::Object(merged)
+}
+
 pub fn merge_config(raw: &serde_json::Value) -> Config {
     let mut cfg = Config::default();
     let obj = match raw.as_object() {
@@ -354,6 +443,83 @@ pub fn load_config(path: &Path) -> Config {
     }
 }
 
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn create_unique_temp_file(
+    dir: &Path,
+    target_name: &str,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    for _ in 0..128 {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp_path = dir.join(format!(
+            ".{target_name}.{}.{}.tmp",
+            std::process::id(),
+            sequence
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((temp_path, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not reserve a unique config temp file",
+    ))
+}
+
+fn read_existing_config(path: &Path) -> std::io::Result<Option<serde_json::Value>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
+            .map(Some)
+            .map_err(|err| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "refusing to overwrite corrupt config {}: {err}",
+                        path.display()
+                    ),
+                )
+            }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn write_json_atomic(path: &Path, updated: &serde_json::Value) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_string_pretty(updated)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?
+        + "\n";
+    let target_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config");
+    let (tmp, mut file) = create_unique_temp_file(dir, target_name)?;
+    let write_result = std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| std::io::Write::flush(&mut file))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
 impl Config {
     pub fn to_json_value(&self) -> serde_json::Value {
         let mut rec = serde_json::Map::new();
@@ -410,30 +576,32 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                serde_json::from_str::<serde_json::Value>(&text).map_err(|err| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!(
-                            "refusing to overwrite corrupt config {}: {err}",
-                            path.display()
-                        ),
-                    )
-                })?;
+        let existing = read_existing_config(path)?;
+        let generated = self.to_json_value();
+        let updated = match existing.as_ref() {
+            Some(raw) if raw.is_object() => {
+                let baseline = merge_config(raw).to_json_value();
+                merge_changed_fields(raw, &baseline, &generated)
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let text = serde_json::to_string_pretty(&self.to_json_value()).unwrap_or_default() + "\n";
-        let dir = path.parent().unwrap_or(Path::new("."));
-        let tmp = dir.join(format!(".config-{}.tmp", std::process::id()));
-        std::fs::write(&tmp, &text)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+            Some(_) | None => generated,
+        };
+        write_json_atomic(path, &updated)
+    }
+
+    pub fn save_enabled(&self, path: &Path, enabled: bool) -> std::io::Result<()> {
+        let existing = read_existing_config(path)?;
+        let mut updated = match existing {
+            Some(raw) if raw.is_object() => raw,
+            Some(_) | None => self.to_json_value(),
+        };
+        let Some(object) = updated.as_object_mut() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "generated config must be a JSON object",
+            ));
+        };
+        object.insert("enabled".into(), serde_json::Value::Bool(enabled));
+        write_json_atomic(path, &updated)
     }
 }
 
@@ -501,6 +669,206 @@ mod tests {
         let err = Config::default().save(&path).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+        let err = Config::default().save_enabled(&path, false).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_preserves_unknown_fields_at_every_config_level() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-future-config-{}.json",
+            std::process::id()
+        ));
+        let raw = serde_json::json!({
+            "enabled": true,
+            "future_root": {"mode": "future"},
+            "device": {"grab": "future-mode", "future_device": 42},
+            "recognizer": {
+                "swipe_start_px": "future-value",
+                "future_recognizer": [1, 2, 3]
+            },
+            "bindings": {
+                "tap_2": {
+                    "action": "media_play_pause",
+                    "repeat": "future-mode",
+                    "future_binding": {"flag": true}
+                },
+                "future_gesture_6": {"action": "future_action"}
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let mut cfg = merge_config(&raw);
+        cfg.enabled = false;
+        cfg.save(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        assert_eq!(saved["enabled"], false);
+        assert_eq!(saved["future_root"]["mode"], "future");
+        assert_eq!(saved["device"]["grab"], "future-mode");
+        assert_eq!(saved["device"]["future_device"], 42);
+        assert_eq!(saved["recognizer"]["swipe_start_px"], "future-value");
+        assert_eq!(
+            saved["recognizer"]["future_recognizer"],
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(saved["bindings"]["tap_2"]["repeat"], "future-mode");
+        assert_eq!(saved["bindings"]["tap_2"]["future_binding"]["flag"], true);
+        assert_eq!(
+            saved["bindings"]["future_gesture_6"]["action"],
+            "future_action"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn atomic_temp_files_are_unique() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "gestureflow-test-atomic-temp-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (first, first_file) = create_unique_temp_file(&dir, "config.json").unwrap();
+        let (second, second_file) = create_unique_temp_file(&dir, "config.json").unwrap();
+
+        assert_ne!(first, second);
+        drop(first_file);
+        drop(second_file);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn save_removes_deleted_supported_binding_but_keeps_future_binding() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-delete-binding-{}.json",
+            std::process::id()
+        ));
+        let raw = serde_json::json!({
+            "bindings": {
+                "tap_2": {"action": "media_play_pause"},
+                "future_gesture_6": {"action": "future_action"}
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let mut cfg = merge_config(&raw);
+        cfg.bindings.remove("tap_2");
+        cfg.save(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        assert!(saved["bindings"].get("tap_2").is_none());
+        assert_eq!(
+            saved["bindings"]["future_gesture_6"]["action"],
+            "future_action"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_updates_bindings_from_defaults_when_object_was_missing() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-missing-bindings-{}.json",
+            std::process::id()
+        ));
+        let raw = serde_json::json!({"enabled": true});
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let mut cfg = merge_config(&raw);
+        cfg.bindings.remove("tap_2");
+        cfg.save(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        assert!(saved["bindings"].get("tap_2").is_none());
+        assert_eq!(saved["bindings"]["swipe_4_right"]["action"], "volume_up");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_changes_known_nested_values_without_dropping_siblings() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-nested-update-{}.json",
+            std::process::id()
+        ));
+        let raw = serde_json::json!({
+            "device": {"grab": true, "future_device": "keep"},
+            "recognizer": {
+                "swipe_start_px": 160,
+                "future_recognizer": {"keep": true}
+            },
+            "bindings": {
+                "tap_2": {
+                    "action": "media_play_pause",
+                    "future_binding": ["keep"]
+                }
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let mut cfg = merge_config(&raw);
+        cfg.device.grab = false;
+        cfg.recognizer.swipe_start_px = 123.0;
+        cfg.bindings.get_mut("tap_2").unwrap().action = "window_close".into();
+        cfg.save(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        assert_eq!(saved["device"]["grab"], false);
+        assert_eq!(saved["device"]["future_device"], "keep");
+        assert_eq!(saved["recognizer"]["swipe_start_px"], 123);
+        assert_eq!(saved["recognizer"]["future_recognizer"]["keep"], true);
+        assert_eq!(saved["bindings"]["tap_2"]["action"], "window_close");
+        assert_eq!(
+            saved["bindings"]["tap_2"]["future_binding"],
+            serde_json::json!(["keep"])
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_enabled_updates_only_enabled_in_raw_document() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-enabled-only-{}.json",
+            std::process::id()
+        ));
+        let raw = serde_json::json!({
+            "enabled": true,
+            "future_root": {"keep": 1},
+            "device": {"grab": "future-mode", "future_device": 2},
+            "recognizer": {
+                "device_width": 14,
+                "future_recognizer": "keep"
+            },
+            "bindings": {
+                "tap_2": {
+                    "action": "media_play_pause",
+                    "future_binding": "keep"
+                }
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let mut cfg = merge_config(&raw);
+        cfg.enabled = false;
+        cfg.device.grab = false;
+        cfg.recognizer.device_width = 999.0;
+        cfg.save_enabled(&path, false).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        let mut expected = raw;
+        expected["enabled"] = serde_json::json!(false);
+        assert_eq!(saved, expected);
         let _ = std::fs::remove_file(path);
     }
 

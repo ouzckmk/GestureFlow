@@ -1293,7 +1293,7 @@ impl DaemonApi {
     async fn set_enabled(&self, enabled: bool) -> bool {
         let mut cfg = self.shared.cfg.read().unwrap().clone();
         cfg.enabled = enabled;
-        match cfg.save(&self.shared.config_path) {
+        match cfg.save_enabled(&self.shared.config_path, enabled) {
             Ok(()) => {
                 self.shared.reload_requested.store(true, Ordering::Relaxed);
                 true
