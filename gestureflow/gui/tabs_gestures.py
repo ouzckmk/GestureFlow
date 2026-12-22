@@ -186,6 +186,8 @@ class GesturesMixin:
         self.cfg["bindings"] = bindings
         reloaded = self._save()
         self._refresh_cells()
+        if reloaded is None:
+            return None
         if reloaded:
             self._toast(f"Saved: {key} → {binding_summary(binding)} (sent to service)")
         else:
@@ -290,6 +292,8 @@ class GesturesMixin:
         self.cfg["bindings"] = bindings
         reloaded = self._save()
         self._refresh_cells()
+        if reloaded is None:
+            return
         self._toast(
             f"{msg} "
             f"({'sent to service' if reloaded else 'NOT sent to service: ' + _service_reason()})")
@@ -315,7 +319,9 @@ class GesturesMixin:
             if vb is not None:
                 bindings[a] = vb
         self.cfg["bindings"] = bindings
-        self._save()
+        if self._save() is None:
+            self._refresh_cells()
+            return
         self._refresh_cells()
         self._toast(
             f"{fingers}-finger directions reversed "

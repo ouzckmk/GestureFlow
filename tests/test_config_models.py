@@ -112,6 +112,35 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(loaded["enabled"])
         self.assertEqual(loaded["bindings"]["tap_2"]["command"], "true")
 
+    def test_load_corrupt_config_reports_error_instead_of_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"bindings": {},')
+
+            with self.assertRaises(config_mod.ConfigError):
+                config_mod.load_config(path)
+
+    def test_save_requires_explicit_backup_to_replace_corrupt_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            backup_path = path + ".bak"
+            corrupt = '{"bindings": {},'
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(corrupt)
+
+            with self.assertRaises(config_mod.ConfigError):
+                config_mod.save_config(config_mod.default_config(), path)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), corrupt)
+
+            config_mod.save_config(
+                config_mod.default_config(), path, backup_corrupt=True)
+            with open(backup_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), corrupt)
+            self.assertEqual(config_mod.load_config(path),
+                             config_mod.default_config())
+
 
 class ModelsTest(unittest.TestCase):
     def test_all_gesture_keys_are_unique_and_complete(self):

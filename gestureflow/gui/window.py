@@ -73,7 +73,14 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             kwargs["application"] = application
         super().__init__(**kwargs)
 
-        self.cfg = config_mod.load_config()
+        self._config_recovery_pending = False
+        self._config_error = None
+        try:
+            self.cfg = config_mod.load_config()
+        except config_mod.ConfigError as exc:
+            self.cfg = config_mod.default_config()
+            self._config_recovery_pending = True
+            self._config_error = str(exc)
         self._row_combos = {}
         self._row_chips = {}
         self._row_tunes = {}
@@ -83,6 +90,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._segments = {}
         self._preset_radios = {}
         self._refreshing = False
+        self._enabled_refreshing = False
         self._preset_refreshing = False
         self._desktop_refreshing = False
         self._file_dialog = None
@@ -138,6 +146,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._add_window_actions()
         self._refresh_status()
         GLib.timeout_add(3000, self._refresh_status_cb)
+        if self._config_recovery_pending:
+            self._offer_config_recovery()
 
     # -- feedback -----------------------------------------------------------
 
@@ -227,15 +237,71 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
     # -- gestures page -----------------------------------------------------
 
     def _save(self):
-        config_mod.save_config(self.cfg)
+        if self._config_recovery_pending:
+            self._toast("Confirm configuration recovery before saving")
+            return None
+        try:
+            config_mod.save_config(self.cfg)
+        except (config_mod.ConfigError, OSError) as exc:
+            self._toast(f"Could not save config: {exc}")
+            return None
         return self._dbus_call_bool("Reload")
 
     def _on_enabled_toggled(self, switch, _param):
+        if self._enabled_refreshing:
+            return
+        if self._config_recovery_pending:
+            self._enabled_refreshing = True
+            switch.set_active(bool(self.cfg.get("enabled", True)))
+            self._enabled_refreshing = False
+            self._toast("Confirm configuration recovery before saving")
+            return
+        previous = bool(self.cfg.get("enabled", True))
         self.cfg["enabled"] = bool(switch.get_active())
-        config_mod.save_config(self.cfg)
+        try:
+            config_mod.save_config(self.cfg)
+        except (config_mod.ConfigError, OSError) as exc:
+            self.cfg["enabled"] = previous
+            self._enabled_refreshing = True
+            switch.set_active(previous)
+            self._enabled_refreshing = False
+            self._toast(f"Could not save config: {exc}")
+            return
         self._dbus_call_bool("Reload")
         self._refresh_status()
         self._toast("Service " + ("enabled" if self.cfg["enabled"] else "disabled"))
+
+    def _offer_config_recovery(self):
+        dlg = Adw.AlertDialog(
+            heading="Configuration file is invalid",
+            body=(
+                f"{self._config_error}\n\n"
+                "GestureFlow has not changed the file. You can keep it untouched "
+                "or replace it with defaults after preserving the original as "
+                f"{config_mod.CONFIG_PATH}.bak."
+            ),
+        )
+        dlg.add_response("keep", "Keep File")
+        dlg.add_response("replace", "Back Up and Use Defaults")
+        dlg.set_response_appearance("replace", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("keep")
+        dlg.set_close_response("keep")
+
+        def on_response(_dialog, response):
+            if response != "replace":
+                return
+            try:
+                config_mod.save_config(self.cfg, backup_corrupt=True)
+            except (config_mod.ConfigError, OSError) as exc:
+                self._toast(f"Could not recover config: {exc}")
+                return
+            self._config_recovery_pending = False
+            self._config_error = None
+            self._dbus_call_bool("Reload")
+            self._toast("Corrupt config backed up; defaults saved")
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
 
     def _set_selected_key(self, key):
         if key:
@@ -344,6 +410,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self._refresh_cells()
         if hasattr(self, "_refresh_grab_switch"):
             self._refresh_grab_switch()
+        if reloaded is None:
+            return
         if reloaded:
             self._toast(f"Profile imported: {path} (sent to service)")
         else:

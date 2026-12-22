@@ -410,6 +410,21 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                serde_json::from_str::<serde_json::Value>(&text).map_err(|err| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!(
+                            "refusing to overwrite corrupt config {}: {err}",
+                            path.display()
+                        ),
+                    )
+                })?;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -472,6 +487,21 @@ mod tests {
                 Some("none")
             );
         }
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_corrupt_config() {
+        let path = std::env::temp_dir().join(format!(
+            "gestureflow-test-corrupt-save-{}.json",
+            std::process::id()
+        ));
+        let corrupt = r#"{"bindings": {},"#;
+        std::fs::write(&path, corrupt).unwrap();
+
+        let err = Config::default().save(&path).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

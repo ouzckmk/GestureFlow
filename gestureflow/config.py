@@ -8,6 +8,11 @@ from .models import ACTION_TYPES, parse_gesture_key
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "gestureflow")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
+
+class ConfigError(ValueError):
+    """The config file could not be loaded or would be overwritten unsafely."""
+
+
 DEFAULT_RECOGNIZER = {
     # Coordinates are raw device units (ELAN: X 0..3831, Y 0..2424, ~31 units/mm)
     "swipe_start_px": 95,        # ~3 mm to lock (macOS/libinput commit ~1.5-3.5 mm)
@@ -152,13 +157,40 @@ def load_config(path=None):
             return merge_config(json.load(f))
     except FileNotFoundError:
         return default_config()
-    except (OSError, ValueError):
-        return default_config()
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ConfigError(f"Cannot load config {path}: {exc}") from exc
 
-def save_config(cfg, path=None):
-    path = path or CONFIG_PATH
-    directory = os.path.dirname(path)
+
+def _backup_corrupt_config(path, backup_corrupt):
+    try:
+        with open(path, "rb") as f:
+            original = f.read()
+    except FileNotFoundError:
+        return
+    try:
+        json.loads(original.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        if not backup_corrupt:
+            raise ConfigError(
+                f"Refusing to overwrite corrupt config {path} without confirmation"
+            ) from exc
+        backup_path = path + ".bak"
+        try:
+            with open(backup_path, "xb") as backup:
+                backup.write(original)
+                backup.flush()
+                os.fsync(backup.fileno())
+        except FileExistsError as backup_exc:
+            raise ConfigError(
+                f"Refusing to overwrite existing config backup {backup_path}"
+            ) from backup_exc
+
+
+def save_config(cfg, path=None, *, backup_corrupt=False):
+    path = os.fspath(path or CONFIG_PATH)
+    directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
+    _backup_corrupt_config(path, backup_corrupt)
     fd, tmp = tempfile.mkstemp(prefix=".config-", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

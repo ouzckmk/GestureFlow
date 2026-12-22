@@ -88,6 +88,8 @@ class SettingsMixin:
         device = self.cfg.setdefault("device", {})
         device["grab"] = bool(switch.get_active())
         reloaded = self._save()
+        if reloaded is None:
+            return
         state = "on" if device["grab"] else "off (passive mode)"
         if reloaded:
             self._toast(f"Exclusive touchpad grab {state} (sent to service)")
@@ -130,6 +132,8 @@ class SettingsMixin:
             return
         self.cfg["desktop_preset"] = name
         reloaded = self._save()
+        if reloaded is None:
+            return
         labels = {"cosmic": "COSMIC", "gnome": "GNOME", "kde": "KDE Plasma"}
         if reloaded:
             self._toast(f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
@@ -145,6 +149,8 @@ class SettingsMixin:
         self.cfg["preset"] = name
         reloaded = self._save()
         self._refresh_presets()
+        if reloaded is None:
+            return
         if reloaded:
             self._toast(f"Detection mode applied: {p['label']} (sent to service)")
         else:
