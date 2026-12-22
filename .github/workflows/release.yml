@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -34,7 +34,7 @@ jobs:
       - name: Python checks and tests
         run: |
           python3 -m compileall -q gestureflow tests
-          python3 -m unittest tests.test_config_models tests.test_gui_imports -v
+          python3 -m unittest tests.test_config_models tests.test_gui_imports tests.test_systemd_units -v
 
       - name: Build .deb package
         run: ./scripts/build-deb.sh

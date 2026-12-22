@@ -66,7 +66,9 @@ off) if gestures conflict with native desktop gestures.
 
 ## Install
 
-**Debian / Ubuntu / Pop!_OS (.deb):** download the `.deb` from the
+**Debian / Ubuntu / Pop!_OS (.deb):** the binary package requires
+`libc6 >= 2.39` (Ubuntu 24.04+ or Debian 13+). Older distributions can
+build GestureFlow from source. Download the `.deb` from the
 [latest release](https://github.com/ouzckmk/GestureFlow/releases/latest), then:
 
 ```bash

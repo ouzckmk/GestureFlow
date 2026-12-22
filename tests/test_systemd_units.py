@@ -1,4 +1,4 @@
-"""Regression tests for the systemd user unit files."""
+"""Regression tests for systemd units and Linux package metadata."""
 import os
 import unittest
 
@@ -34,6 +34,20 @@ class SystemdUnitTest(unittest.TestCase):
             without_exec_start(UNIT_FILES[0]),
             without_exec_start(UNIT_FILES[1]),
         )
+
+    def test_deb_declares_glibc_floor_and_pins_build_runner(self):
+        build_script = self._read("scripts/build-deb.sh")
+        release_workflow = self._read(".github/workflows/release.yml")
+        ci_workflow = self._read(".github/workflows/ci.yml")
+        readme = self._read("README.md")
+
+        self.assertIn("libc6 (>= 2.39)", build_script)
+        self.assertIn("runs-on: ubuntu-24.04", release_workflow)
+        self.assertIn(
+            "package-smoke-test:\n    name: Package smoke tests\n    runs-on: ubuntu-24.04",
+            ci_workflow,
+        )
+        self.assertIn("libc6 >= 2.39", readme)
 
 
 if __name__ == "__main__":
