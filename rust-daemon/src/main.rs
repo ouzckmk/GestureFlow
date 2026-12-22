@@ -1306,6 +1306,18 @@ impl DaemonApi {
     }
 }
 
+fn x_display_from_socket_names(names: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut displays = names.into_iter().filter_map(|name| {
+        let number = name.strip_prefix('X')?;
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(format!(":{number}"))
+    });
+    let display = displays.next()?;
+    displays.next().is_none().then_some(display)
+}
+
 fn ensure_session_env() {
     let uid = unsafe { libc::getuid() };
     if std::env::var("WAYLAND_DISPLAY").is_err() {
@@ -1321,14 +1333,40 @@ fn ensure_session_env() {
     }
     if std::env::var("DISPLAY").is_err() {
         if let Ok(entries) = std::fs::read_dir("/tmp/.X11-unix") {
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if let Some(n) = name.strip_prefix('X') {
-                    std::env::set_var("DISPLAY", format!(":{}", n));
-                    break;
-                }
+            let names = entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned());
+            // Socket enumeration order does not identify the current user's
+            // graphical session. Only infer DISPLAY when exactly one exists.
+            if let Some(display) = x_display_from_socket_names(names) {
+                std::env::set_var("DISPLAY", display);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod session_env_tests {
+    use super::x_display_from_socket_names;
+
+    #[test]
+    fn x_display_fallback_requires_one_unambiguous_socket() {
+        assert_eq!(
+            x_display_from_socket_names(vec!["X0".to_string()]),
+            Some(":0".to_string())
+        );
+        assert_eq!(
+            x_display_from_socket_names(vec!["X0".to_string(), "X1".to_string()]),
+            None
+        );
+    }
+
+    #[test]
+    fn x_display_fallback_ignores_non_socket_names() {
+        assert_eq!(
+            x_display_from_socket_names(vec!["X0.lock".to_string(), "README".to_string()]),
+            None
+        );
     }
 }
 
