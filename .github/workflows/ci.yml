@@ -48,6 +48,14 @@ jobs:
         run: python3 -m compileall -q gestureflow tests
       - name: GUI/config unit tests
         run: python3 -m unittest tests.test_config_models tests.test_gui_imports tests.test_systemd_units -v
+      - name: Install GTK runtime for system Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
+      - name: GUI import tests with system Python
+        run: |
+          /usr/bin/python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw"
+          /usr/bin/python3 -m unittest tests.test_gui_imports -v
 
   package-smoke-test:
     name: Package smoke tests

@@ -85,6 +85,16 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("result is False", gestures_src)
         self.assertIn("preserved_extras", gestures_src)
 
+    def test_ci_runs_gui_imports_with_system_gtk_runtime(self):
+        workflow = self._read(".github/workflows/ci.yml")
+
+        self.assertIn(
+            "sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1",
+            workflow,
+        )
+        self.assertIn("/usr/bin/python3 -c \"import gi;", workflow)
+        self.assertIn("/usr/bin/python3 -m unittest tests.test_gui_imports", workflow)
+
 
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
