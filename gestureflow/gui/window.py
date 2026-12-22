@@ -9,7 +9,13 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import config as config_mod
 from ..models import FINGER_COUNTS
-from .common import DBUS_IFACE, DBUS_NAME, DBUS_PATH, _service_reason
+from .common import (
+    DBUS_IFACE,
+    DBUS_NAME,
+    DBUS_PATH,
+    _service_reason,
+    run_in_background,
+)
 from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
 from .tabs_settings import SettingsMixin
@@ -219,10 +225,13 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _add_window_actions(self):
         def on_reload(_action, _param):
-            if self._dbus_call_bool("Reload"):
-                self._toast("Service reloaded")
-            else:
-                self._toast(f"Could not reload service. Reason: {_service_reason()}")
+            def finished(reloaded, reason):
+                if reloaded:
+                    self._toast("Service reloaded")
+                else:
+                    self._toast(f"Could not reload service. Reason: {reason}")
+
+            self._dbus_call_bool_async("Reload", finished)
 
         actions = (
             ("reload", on_reload),
@@ -236,16 +245,24 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     # -- gestures page -----------------------------------------------------
 
-    def _save(self):
+    def _save(self, on_reload=None):
         if self._config_recovery_pending:
             self._toast("Confirm configuration recovery before saving")
-            return None
+            return False
         try:
             config_mod.save_config(self.cfg)
         except (config_mod.ConfigError, OSError) as exc:
             self._toast(f"Could not save config: {exc}")
-            return None
-        return self._dbus_call_bool("Reload")
+            return False
+
+        self._dbus_call_bool_async("Reload", on_reload or self._save_reload_finished)
+        return True
+
+    def _save_reload_finished(self, reloaded, reason):
+        if reloaded:
+            self._toast("Changes saved and sent to the service")
+        else:
+            self._toast(f"Changes saved but not sent to the service. Reason: {reason}")
 
     def _on_enabled_toggled(self, switch, _param):
         if self._enabled_refreshing:
@@ -267,9 +284,18 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             self._enabled_refreshing = False
             self._toast(f"Could not save config: {exc}")
             return
-        self._dbus_call_bool("Reload")
-        self._refresh_status()
-        self._toast("Service " + ("enabled" if self.cfg["enabled"] else "disabled"))
+        enabled = bool(self.cfg["enabled"])
+
+        def reload_finished(reloaded, reason):
+            self._refresh_status()
+            if reloaded:
+                self._toast("Service " + ("enabled" if enabled else "disabled"))
+            else:
+                self._toast(
+                    "Setting saved, but the service could not reload it. "
+                    f"Reason: {reason}")
+
+        self._dbus_call_bool_async("Reload", reload_finished)
 
     def _offer_config_recovery(self):
         dlg = Adw.AlertDialog(
@@ -297,8 +323,15 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 return
             self._config_recovery_pending = False
             self._config_error = None
-            self._dbus_call_bool("Reload")
-            self._toast("Corrupt config backed up; defaults saved")
+            def reload_finished(reloaded, reason):
+                if reloaded:
+                    self._toast("Corrupt config backed up; defaults saved")
+                else:
+                    self._toast(
+                        "Defaults saved, but the service could not reload them. "
+                        f"Reason: {reason}")
+
+            self._dbus_call_bool_async("Reload", reload_finished)
 
         dlg.connect("response", on_response)
         dlg.present(self)
@@ -405,23 +438,26 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 self._desktop_combo.set_selected(idx)
             finally:
                 self._desktop_refreshing = False
-        reloaded = self._save()
+        def reload_finished(reloaded, reason):
+            if reloaded:
+                self._toast(f"Profile imported: {path} (sent to service)")
+            else:
+                self._toast(
+                    f"Profile imported: {path} (saved to disk, but the service "
+                    f"could not reload it. Reason: {reason})")
+
+        saved = self._save(reload_finished)
         self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
         self._refresh_cells()
         if hasattr(self, "_refresh_grab_switch"):
             self._refresh_grab_switch()
-        if reloaded is None:
+        if not saved:
             return
-        if reloaded:
-            self._toast(f"Profile imported: {path} (sent to service)")
-        else:
-            self._toast(
-                f"Profile imported: {path} (saved to disk, but the service "
-                f"could not reload it. Reason: {_service_reason()})")
 
     # -- D-Bus ---------------------------------------------------------------
 
     def _proxy(self):
+        """Create a proxy synchronously; only called by background workers."""
         try:
             return Gio.DBusProxy.new_for_bus_sync(
                 Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
@@ -429,7 +465,30 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         except Exception:  # noqa: BLE001
             return None
 
+    def _dispatch_background_pair(self, operation, callback):
+        def finished(result):
+            if isinstance(result, Exception):
+                callback(False, str(result))
+            else:
+                callback(*result)
+
+        run_in_background(operation, finished)
+
+    def _dbus_status_async(self, callback):
+        def check_status():
+            proxy = self._proxy()
+            if proxy is None:
+                return False, _service_reason()
+            try:
+                proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 400, None)
+                return True, None
+            except Exception:  # noqa: BLE001
+                return False, _service_reason()
+
+        self._dispatch_background_pair(check_status, callback)
+
     def _dbus_call_bool(self, method):
+        """Blocking D-Bus helper used only inside _dbus_call_bool_async."""
         proxy = self._proxy()
         if proxy is None:
             return False
@@ -439,8 +498,15 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         except Exception:  # noqa: BLE001
             return False
 
+    def _dbus_call_bool_async(self, method, callback):
+        def call():
+            ok = self._dbus_call_bool(method)
+            return ok, None if ok else _service_reason()
+
+        self._dispatch_background_pair(call, callback)
+
     def _dbus_test(self, key):
-        """True = daemon accepted, False = daemon rejected, None = no connection."""
+        """Blocking test helper; invoked only by _dbus_test_async's worker."""
         proxy = self._proxy()
         if proxy is None:
             return None
@@ -450,3 +516,17 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             return bool(res.get_child_value(0).get_boolean())
         except Exception:  # noqa: BLE001
             return None
+
+    def _dbus_test_async(self, key, callback):
+        def call():
+            result = self._dbus_test(key)
+            reason = _service_reason() if result is None else None
+            return result, reason
+
+        def finished(result):
+            if isinstance(result, Exception):
+                callback(None, str(result))
+            else:
+                callback(*result)
+
+        run_in_background(call, finished)

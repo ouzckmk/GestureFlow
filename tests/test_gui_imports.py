@@ -53,6 +53,25 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("US QWERTY physical", readme)
         self.assertIn("active XKB keyboard layout", readme)
 
+    def test_dbus_and_service_diagnostics_are_dispatched_off_gui_thread(self):
+        common = self._read("gestureflow/gui/common.py")
+        window = self._read("gestureflow/gui/window.py")
+        service = self._read("gestureflow/gui/tabs_service.py")
+        editor = self._read("gestureflow/gui/editor.py")
+        gestures = self._read("gestureflow/gui/tabs_gestures.py")
+        settings = self._read("gestureflow/gui/tabs_settings.py")
+
+        self.assertIn("threading.Thread", common)
+        self.assertIn("GLib.idle_add", common)
+        self.assertIn("_dbus_call_bool_async", window)
+        self.assertIn("_dbus_test_async", window)
+        self.assertIn("run_in_background(self._fetch_service_status", service)
+        self.assertIn("self._dispatch_background_pair(check_status", window)
+        self.assertIn("self._dispatch_background_pair(call", window)
+        self.assertIn("_check_daemon_async", editor)
+        for source in (gestures, settings, editor):
+            self.assertNotIn("_service_reason()", source)
+
     def test_header_bar_has_no_enabled_label_and_no_custom_css(self):
         window_src = self._read("gestureflow/gui/window.py")
         self.assertNotIn('label="Enabled"', window_src)
@@ -106,6 +125,39 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
 
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
 class GuiImportTest(unittest.TestCase):
+    def test_background_service_work_returns_on_main_thread(self):
+        import threading
+
+        from gi.repository import GLib
+
+        from gestureflow.gui.common import run_in_background
+
+        main_thread = threading.get_ident()
+        result = {}
+        loop = GLib.MainLoop()
+        timed_out = []
+
+        def finished(worker_thread):
+            result["worker_thread"] = worker_thread
+            result["callback_thread"] = threading.get_ident()
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+
+        def timeout():
+            timed_out.append(True)
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+
+        timeout_id = GLib.timeout_add(2000, timeout)
+        run_in_background(threading.get_ident, finished)
+        loop.run()
+        if not timed_out:
+            GLib.source_remove(timeout_id)
+
+        self.assertFalse(timed_out, "background callback did not arrive")
+        self.assertNotEqual(result["worker_thread"], main_thread)
+        self.assertEqual(result["callback_thread"], main_thread)
+
     def test_gui_modules_import_without_legacy_daemon(self):
         from gestureflow import gui
         from gestureflow.gui import common, editor, window
@@ -117,13 +169,14 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(set(common.ACTION_LABELS), set(ACTION_TYPES))
         self.assertIn("super", SHORTCUT_KEY_NAMES)
 
-    def test_gui_modules_resolve_formerly_missing_names(self):
+    def test_gui_modules_resolve_required_names(self):
         from gi.repository import Gio as GioRepo
 
         from gestureflow.gui import common, editor, tabs_service, tabs_settings
 
         self.assertIs(tabs_service.Gio, GioRepo)
-        self.assertIs(tabs_settings._service_reason, common._service_reason)
+        self.assertTrue(callable(common.run_in_background))
+        self.assertTrue(hasattr(tabs_settings, "SettingsMixin"))
         self.assertIs(editor.os, os)
 
     def test_human_gesture_format(self):
@@ -188,7 +241,7 @@ class GuiImportTest(unittest.TestCase):
         win.cfg = {"bindings": {"swipe_4_right": {
             "action": "volume_up", "repeat": True, "gain": 2.0,
             "repeat_ms": 80, "step_mode": "step", "step_px": 260}}}
-        win._save = lambda: True
+        win._save = lambda _callback=None: True
         win._refresh_cells = lambda: None
         win._set_selected_key = lambda _key: None
         win._toast = lambda _msg: None

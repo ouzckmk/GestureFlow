@@ -5,7 +5,6 @@ from gi.repository import Adw, Gtk
 from ..models import FINGER_COUNTS
 from .common import (
     ACTION_LABELS,
-    _service_reason,
     binding_summary,
     combo_row,
     preserved_extras,
@@ -184,17 +183,17 @@ class GesturesMixin:
         else:
             bindings[key] = binding
         self.cfg["bindings"] = bindings
-        reloaded = self._save()
+
+        def reload_finished(reloaded, reason):
+            if reloaded:
+                self._toast(f"Saved: {key} → {binding_summary(binding)} (sent to service)")
+            else:
+                self._toast(
+                    f"Saved but not sent to the service ({key}). Reason: {reason}")
+
+        saved = self._save(reload_finished)
         self._refresh_cells()
-        if reloaded is None:
-            return None
-        if reloaded:
-            self._toast(f"Saved: {key} → {binding_summary(binding)} (sent to service)")
-        else:
-            self._toast(
-                f"Saved but not sent to the service ({key}). "
-                f"Reason: {_service_reason()}")
-        return reloaded
+        return saved
 
     def _open_editor(self, key, provisional=None):
         self._set_selected_key(key)
@@ -226,16 +225,18 @@ class GesturesMixin:
 
     def _perform_test_gesture(self, key):
         self._set_selected_key(key)
-        result = self._dbus_test(key)
-        if result is True:
-            self._toast(f"Test gesture sent: {key}")
-        elif result is False:
-            self._toast(
-                f"Test rejected for {key}: the daemon did not accept it "
-                "(disabled, unbound, or a gesture is in progress)")
-        else:
-            self._toast(
-                f"Could not send test gesture ({key}). Reason: {_service_reason()}")
+
+        def finished(result, reason):
+            if result is True:
+                self._toast(f"Test gesture sent: {key}")
+            elif result is False:
+                self._toast(
+                    f"Test rejected for {key}: the daemon did not accept it "
+                    "(disabled, unbound, or a gesture is in progress)")
+            else:
+                self._toast(f"Could not send test gesture ({key}). Reason: {reason}")
+
+        self._dbus_test_async(key, finished)
 
     def _confirm_side_effect_test(self, key, action, binding):
         if action == "window_close":
@@ -290,13 +291,18 @@ class GesturesMixin:
             if vb is not None:
                 bindings[a] = vb
         self.cfg["bindings"] = bindings
-        reloaded = self._save()
+
+        def reload_finished(reloaded, reason):
+            status = (
+                "sent to service" if reloaded
+                else f"NOT sent to service: {reason}"
+            )
+            self._toast(f"{msg} ({status})")
+
+        saved = self._save(reload_finished)
         self._refresh_cells()
-        if reloaded is None:
+        if not saved:
             return
-        self._toast(
-            f"{msg} "
-            f"({'sent to service' if reloaded else 'NOT sent to service: ' + _service_reason()})")
 
     def _swap_pair(self, a, b):
         self._swap_pairs([(a, b)], f"Directions swapped: {a} ↔ {b}")
@@ -319,10 +325,15 @@ class GesturesMixin:
             if vb is not None:
                 bindings[a] = vb
         self.cfg["bindings"] = bindings
-        if self._save() is None:
+
+        def reload_finished(reloaded, reason):
+            status = "sent to service" if reloaded else f"NOT sent to service: {reason}"
+            self._toast(
+                f"{fingers}-finger directions reversed "
+                f"(right: {binding_summary(bindings.get(f'swipe_{fingers}_right'))}) "
+                f"({status})")
+
+        if not self._save(reload_finished):
             self._refresh_cells()
             return
         self._refresh_cells()
-        self._toast(
-            f"{fingers}-finger directions reversed "
-            f"(right: {binding_summary(bindings.get(f'swipe_{fingers}_right'))})")

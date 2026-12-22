@@ -4,12 +4,11 @@ import os
 import shlex
 import shutil
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from ..models import SHORTCUT_KEY_NAMES, split_shortcut
 from .common import (
     ACTION_LABELS,
-    _service_reason,
     combo_row,
     list_apps,
     preserved_extras,
@@ -247,18 +246,19 @@ class ActionEditor(Adw.Window):
         return ids[idx]
 
     def _check_daemon(self, parent):
-        ok = False
-        try:
-            proxy = parent._proxy() if hasattr(parent, "_proxy") else None
-            if proxy is not None:
-                proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 400, None)
-                ok = True
-        except Exception:  # noqa: BLE001
-            ok = False
+        self._check_daemon_async(parent)
+
+    def _check_daemon_async(self, parent):
+        if hasattr(parent, "_dbus_status_async"):
+            parent._dbus_status_async(self._on_daemon_status)
+        else:
+            self._on_daemon_status(False, "daemon status API is unavailable")
+
+    def _on_daemon_status(self, ok, reason):
         if not ok:
             self._warn.set_subtitle(
                 "Changes are saved but won't take effect until the service starts. "
-                f"Reason: {_service_reason()}")
+                f"Reason: {reason}")
             self._warn.set_visible(True)
         else:
             self._warn.set_visible(False)

@@ -4,7 +4,7 @@ import json
 
 from gi.repository import Adw, Gio, Gtk
 
-from .common import ACTION_LABELS, _service_reason
+from .common import ACTION_LABELS, _service_reason, run_in_background
 
 
 def _human_gesture(value):
@@ -75,6 +75,17 @@ class ServiceMixin:
             label.set_text(str(value))
 
     def _refresh_status(self):
+        request_id = getattr(self, "_status_refresh_id", 0) + 1
+        self._status_refresh_id = request_id
+
+        def apply_if_current(result):
+            if request_id == self._status_refresh_id:
+                self._apply_service_status(result)
+
+        run_in_background(self._fetch_service_status, apply_if_current)
+
+    def _fetch_service_status(self):
+        """Blocking D-Bus and systemctl work, dispatched through a worker."""
         proxy = self._proxy()
         data = None
         if proxy is not None:
@@ -83,7 +94,15 @@ class ServiceMixin:
                 data = json.loads(res.get_child_value(0).get_string())
             except Exception:  # noqa: BLE001
                 data = None
+        if data is None:
+            return None, _service_reason()
+        return data, None
 
+    def _apply_service_status(self, result):
+        if isinstance(result, Exception):
+            data, reason = None, str(result)
+        else:
+            data, reason = result
         if data is not None:
             self._set_svc("Status", "Enabled" if data.get("enabled") else "Disabled")
             device = data.get("device_name") or "-"
@@ -110,7 +129,7 @@ class ServiceMixin:
                     self._svc_diag_row.set_visible(False)
             if hasattr(self, "_update_health_banner"):
                 self._update_health_banner(True)
-            return "Enabled" if data.get("enabled") else "Disabled"
+            return
 
         self._set_svc("Status", "Not running")
         for title in ("Device", "Uptime & RAM", "Recognized / Dispatched",
@@ -119,11 +138,10 @@ class ServiceMixin:
         if hasattr(self, "_svc_diag_row"):
             self._svc_diag_row.set_subtitle(
                 f"Service is not running (start it with: "
-                f"systemctl --user start gestureflow). {_service_reason()}")
+                f"systemctl --user start gestureflow). {reason}")
             self._svc_diag_row.set_visible(True)
         if hasattr(self, "_update_health_banner"):
             self._update_health_banner(False)
-        return "Service is not running"
 
     def _refresh_status_cb(self):
         self._refresh_status()

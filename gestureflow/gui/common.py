@@ -1,7 +1,8 @@
 """Shared constants and helpers for the GestureFlow GUI."""
 import subprocess
+import threading
 
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 APP_NAME = "GestureFlow"
 DBUS_NAME = "io.github.GestureFlow.Daemon"
@@ -178,8 +179,23 @@ def _card(child):
     frame.set_child(child)
     return frame
 
+
+def run_in_background(operation, callback):
+    """Run blocking service I/O away from GTK's thread and return on main."""
+    def worker():
+        try:
+            result = operation()
+        except Exception as exc:  # noqa: BLE001
+            result = exc
+        GLib.idle_add(callback, result)
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    return thread
+
+
 def _service_reason():
-    """Human-readable reason why the daemon is unreachable, with a fix hint."""
+    """Get service diagnostics; callers must run this off GTK's main thread."""
     try:
         r = subprocess.run(["systemctl", "--user", "is-active", "gestureflow.service"],
                            check=False, capture_output=True, text=True, timeout=3)

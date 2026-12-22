@@ -2,7 +2,7 @@
 
 from gi.repository import Adw, Gtk
 
-from .common import PRESETS, _service_reason, combo_row
+from .common import PRESETS, combo_row
 
 DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
 DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
@@ -87,15 +87,16 @@ class SettingsMixin:
             return
         device = self.cfg.setdefault("device", {})
         device["grab"] = bool(switch.get_active())
-        reloaded = self._save()
-        if reloaded is None:
-            return
         state = "on" if device["grab"] else "off (passive mode)"
-        if reloaded:
-            self._toast(f"Exclusive touchpad grab {state} (sent to service)")
-        else:
-            self._toast(
-                f"Grab setting saved but not sent to the service. Reason: {_service_reason()}")
+
+        def reload_finished(reloaded, reason):
+            if reloaded:
+                self._toast(f"Exclusive touchpad grab {state} (sent to service)")
+            else:
+                self._toast(
+                    f"Grab setting saved but not sent to the service. Reason: {reason}")
+
+        self._save(reload_finished)
 
     def _match_preset(self, rec):
         for name, p in PRESETS.items():
@@ -131,15 +132,18 @@ class SettingsMixin:
         if name == self.cfg.get("desktop_preset", "cosmic"):
             return
         self.cfg["desktop_preset"] = name
-        reloaded = self._save()
-        if reloaded is None:
-            return
         labels = {"cosmic": "COSMIC", "gnome": "GNOME", "kde": "KDE Plasma"}
-        if reloaded:
-            self._toast(f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
-        else:
-            self._toast(
-                f"Desktop preset saved but not sent to the service. Reason: {_service_reason()}")
+
+        def reload_finished(reloaded, reason):
+            if reloaded:
+                self._toast(
+                    f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
+            else:
+                self._toast(
+                    "Desktop preset saved but not sent to the service. "
+                    f"Reason: {reason}")
+
+        self._save(reload_finished)
 
     def _on_preset_clicked(self, _btn, name):
         p = PRESETS[name]
@@ -147,12 +151,13 @@ class SettingsMixin:
         rec.update(p["values"])
         self.cfg["recognizer"] = rec
         self.cfg["preset"] = name
-        reloaded = self._save()
         self._refresh_presets()
-        if reloaded is None:
-            return
-        if reloaded:
-            self._toast(f"Detection mode applied: {p['label']} (sent to service)")
-        else:
-            self._toast(
-                f"Mode saved but not sent to the service. Reason: {_service_reason()}")
+
+        def reload_finished(reloaded, reason):
+            if reloaded:
+                self._toast(f"Detection mode applied: {p['label']} (sent to service)")
+            else:
+                self._toast(
+                    f"Mode saved but not sent to the service. Reason: {reason}")
+
+        self._save(reload_finished)
