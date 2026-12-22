@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -22,16 +23,16 @@ jobs:
         run: cargo fmt --check
       - name: Check
         working-directory: rust-daemon
-        run: cargo check --release
+        run: cargo check --release --locked
       - name: Build
         working-directory: rust-daemon
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Unit tests
         working-directory: rust-daemon
-        run: cargo test --release
+        run: cargo test --release --locked
       - name: Clippy (deny warnings)
         working-directory: rust-daemon
-        run: cargo clippy --release -- -D warnings
+        run: cargo clippy --release --locked -- -D warnings
 
   python:
     runs-on: ubuntu-latest

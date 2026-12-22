@@ -1,5 +1,7 @@
 """Regression tests for systemd units and Linux package metadata."""
 import os
+import re
+import subprocess
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -59,6 +61,48 @@ class SystemdUnitTest(unittest.TestCase):
         self.assertNotIn("pulseaudio-utils | pipewire-pulse", build_script)
         self.assertIn("- pulseaudio-utils", depends)
         self.assertNotIn("pulseaudio-utils", recommends)
+
+    def test_release_reuses_ci_and_checks_tag_version(self):
+        release = self._read(".github/workflows/release.yml")
+        ci = self._read(".github/workflows/ci.yml")
+
+        self.assertIn("workflow_call:", ci)
+        self.assertIn("cargo fmt --check", ci)
+        self.assertIn("cargo check --release --locked", ci)
+        self.assertIn("cargo build --release --locked", ci)
+        self.assertIn("cargo test --release --locked", ci)
+        self.assertIn("cargo clippy --release --locked -- -D warnings", ci)
+        self.assertIn("ruff check gestureflow tests", ci)
+        self.assertIn("tests.test_systemd_units", ci)
+        self.assertIn("uses: ./.github/workflows/ci.yml", release)
+        self.assertIn("needs: ci", release)
+        self.assertIn(
+            'sh ./scripts/check-release-version.sh "$GITHUB_REF_NAME"',
+            release,
+        )
+
+    def test_release_version_checker_matches_cargo_and_rejects_mismatch(self):
+        cargo_toml = self._read("rust-daemon/Cargo.toml")
+        match = re.search(r'^version = "([^"]+)"$', cargo_toml, re.MULTILINE)
+        self.assertIsNotNone(match)
+        cargo_version = match.group(1)
+        checker = os.path.join(ROOT, "scripts", "check-release-version.sh")
+
+        valid = subprocess.run(
+            ["sh", checker, f"v{cargo_version}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        invalid = subprocess.run(
+            ["sh", checker, f"v{cargo_version}-mismatch"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertNotEqual(invalid.returncode, 0)
 
 
 if __name__ == "__main__":
