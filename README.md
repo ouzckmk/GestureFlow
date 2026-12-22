@@ -179,7 +179,7 @@ applies immediately via a daemon reload, no restart needed).
 
 ```bash
 (cd rust-daemon && cargo test --release && cargo build --release)
-python3 -m unittest tests.test_config_models tests.test_gui_imports -v
+python3 -m unittest tests.test_config_models tests.test_gui_imports tests.test_systemd_units -v
 python3 tests/test_e2e.py    # synthetic-touchpad end-to-end test
 ```
 

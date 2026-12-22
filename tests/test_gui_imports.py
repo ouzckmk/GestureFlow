@@ -72,6 +72,11 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         for source in (gestures, settings, editor):
             self.assertNotIn("_service_reason()", source)
 
+    def test_readme_test_command_includes_systemd_unit_regressions(self):
+        readme = self._read("README.md")
+
+        self.assertIn("tests.test_config_models tests.test_gui_imports tests.test_systemd_units", readme)
+
     def test_header_bar_has_no_enabled_label_and_no_custom_css(self):
         window_src = self._read("gestureflow/gui/window.py")
         self.assertNotIn('label="Enabled"', window_src)
