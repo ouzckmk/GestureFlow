@@ -3,6 +3,17 @@
 //! (volume uses pactl when the COSMIC daemon is unavailable).
 
 use super::Executor;
+use std::future::Future;
+use std::time::Duration;
+
+pub(super) const EXTERNAL_IO_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(super) async fn with_external_timeout<F: Future>(
+    duration: Duration,
+    future: F,
+) -> Option<F::Output> {
+    tokio::time::timeout(duration, future).await.ok()
+}
 
 pub(super) const COSMIC_NAME: &str = "com.system76.CosmicSettingsDaemon";
 pub(super) const COSMIC_PATH: &str = "/com/system76/CosmicSettingsDaemon";
@@ -22,7 +33,9 @@ impl Executor {
         iface: &'static str,
     ) -> Option<zbus::Proxy<'static>> {
         let c = self.conn.clone()?;
-        zbus::Proxy::new(&c, name, path, iface).await.ok()
+        with_external_timeout(EXTERNAL_IO_TIMEOUT, zbus::Proxy::new(&c, name, path, iface))
+            .await?
+            .ok()
     }
     async fn cosmic_proxy(&self) -> Option<zbus::Proxy<'static>> {
         self.dbus_proxy(COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
@@ -35,7 +48,9 @@ impl Executor {
         self.dbus_proxy(KDE_NAME, KDE_PATH, KDE_IFACE).await
     }
     pub(super) async fn call_i32(proxy: &zbus::Proxy<'_>, method: &str) -> Option<i32> {
-        let reply = proxy.call_method(method, &()).await.ok()?;
+        let reply = with_external_timeout(EXTERNAL_IO_TIMEOUT, proxy.call_method(method, &()))
+            .await?
+            .ok()?;
         reply.body().deserialize::<i32>().ok()
     }
     async fn kde_read_pct(&self, p: &zbus::Proxy<'_>) -> Option<f64> {
@@ -62,47 +77,70 @@ impl Executor {
         }
         let delta = (max / 20).max(1);
         let target = if up { cur + delta } else { cur - delta }.clamp(0, max);
-        p.call_method("setBrightness", &(target,)).await.is_ok()
+        with_external_timeout(
+            EXTERNAL_IO_TIMEOUT,
+            p.call_method("setBrightness", &(target,)),
+        )
+        .await
+        .is_some_and(|result| result.is_ok())
     }
     pub(super) async fn gnome_step(&self, up: bool) -> bool {
         let Some(p) = self.gnome_proxy().await else {
             return false;
         };
         let method = if up { "StepUp" } else { "StepDown" };
-        p.call_method(method, &()).await.is_ok()
+        with_external_timeout(EXTERNAL_IO_TIMEOUT, p.call_method(method, &()))
+            .await
+            .is_some_and(|result| result.is_ok())
     }
     pub(super) async fn prop_get_i32(
         proxy: &zbus::Proxy<'_>,
         name: &str,
     ) -> Result<i32, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(proxy.get_property::<i32>(name).await?)
+        let value = with_external_timeout(EXTERNAL_IO_TIMEOUT, proxy.get_property::<i32>(name))
+            .await
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::TimedOut, "D-Bus call timed out")
+            })??;
+        Ok(value)
     }
     pub(super) async fn call_daemon(&self, method: &str) -> bool {
         if let Some(p) = self.cosmic_proxy().await {
-            if p.call_method(method, &()).await.is_ok() {
+            if with_external_timeout(EXTERNAL_IO_TIMEOUT, p.call_method(method, &()))
+                .await
+                .is_some_and(|result| result.is_ok())
+            {
                 return true;
             }
         }
         match method {
             "VolumeUp" | "VolumeDown" => {
                 let arg = if method == "VolumeUp" { "+5%" } else { "-5%" };
-                tokio::process::Command::new("pactl")
+                let mut command = tokio::process::Command::new("pactl");
+                command
                     .args(["set-sink-volume", "@DEFAULT_SINK@", arg])
+                    .kill_on_drop(true)
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
+                    .stderr(std::process::Stdio::null());
+                with_external_timeout(EXTERNAL_IO_TIMEOUT, command.status())
                     .await
+                    .and_then(Result::ok)
                     .map(|s| s.success())
                     .unwrap_or(false)
             }
-            "VolumeMuteToggle" => tokio::process::Command::new("pactl")
-                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .await
-                .map(|s| s.success())
-                .unwrap_or(false),
+            "VolumeMuteToggle" => {
+                let mut command = tokio::process::Command::new("pactl");
+                command
+                    .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+                    .kill_on_drop(true)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                with_external_timeout(EXTERNAL_IO_TIMEOUT, command.status())
+                    .await
+                    .and_then(Result::ok)
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            }
             "IncreaseDisplayBrightness" => {
                 if self.gnome_step(true).await || self.kde_step(true).await {
                     return true;
@@ -119,11 +157,13 @@ impl Executor {
         }
     }
     pub(super) async fn read_volume_raw(&self) -> Option<f64> {
-        let out = tokio::process::Command::new("pactl")
+        let mut command = tokio::process::Command::new("pactl");
+        command
             .args(["get-sink-volume", "@DEFAULT_SINK@"])
-            .output()
+            .kill_on_drop(true);
+        let out = with_external_timeout(EXTERNAL_IO_TIMEOUT, command.output())
             .await
-            .ok()?;
+            .and_then(Result::ok)?;
         let text = String::from_utf8_lossy(&out.stdout);
         parse_volume_raw(&text)
     }
@@ -157,12 +197,15 @@ impl Executor {
         Self::brightnessctl_step(&arg).await
     }
     pub(super) async fn brightnessctl_step(arg: &str) -> bool {
-        tokio::process::Command::new("brightnessctl")
+        let mut command = tokio::process::Command::new("brightnessctl");
+        command
             .args(["set", arg])
+            .kill_on_drop(true)
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
+            .stderr(std::process::Stdio::null());
+        with_external_timeout(EXTERNAL_IO_TIMEOUT, command.status())
             .await
+            .and_then(Result::ok)
             .map(|s| s.success())
             .unwrap_or(false)
     }
@@ -274,11 +317,15 @@ fn parse_volume_raw(text: &str) -> Option<f64> {
 }
 
 async fn brightnessctl_capture(args: &[&str]) -> Option<String> {
-    let out = tokio::process::Command::new("brightnessctl")
-        .args(args)
-        .output()
-        .await
-        .ok()?;
+    let out = with_external_timeout(
+        EXTERNAL_IO_TIMEOUT,
+        tokio::process::Command::new("brightnessctl")
+            .args(args)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await?
+    .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -291,7 +338,19 @@ fn parse_first_f64(text: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_volume_raw;
+    use super::{parse_volume_raw, with_external_timeout};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn external_timeout_returns_none_for_slow_future() {
+        let result = with_external_timeout(
+            Duration::from_millis(1),
+            tokio::time::sleep(Duration::from_millis(10)),
+        )
+        .await;
+
+        assert!(result.is_none());
+    }
 
     #[test]
     fn volume_raw_front_left() {

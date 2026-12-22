@@ -6,8 +6,8 @@ use std::time::Instant;
 use tokio::sync::Notify;
 
 use super::cosmic::{
-    COSMIC_IFACE, COSMIC_NAME, COSMIC_PATH, GNOME_IFACE, GNOME_NAME, GNOME_PATH, KDE_IFACE,
-    KDE_NAME, KDE_PATH,
+    with_external_timeout, COSMIC_IFACE, COSMIC_NAME, COSMIC_PATH, EXTERNAL_IO_TIMEOUT,
+    GNOME_IFACE, GNOME_NAME, GNOME_PATH, KDE_IFACE, KDE_NAME, KDE_PATH,
 };
 use super::Executor;
 use crate::recognizer::GestureEvent;
@@ -262,12 +262,13 @@ pub(super) fn spawn_volume_worker(q: Arc<LatestQueue<i64>>) {
     tokio::spawn(async move {
         loop {
             let raw = q.take().await;
-            let _ = tokio::process::Command::new("pactl")
+            let mut command = tokio::process::Command::new("pactl");
+            command
                 .args(["set-sink-volume", "@DEFAULT_SINK@", &raw.to_string()])
+                .kill_on_drop(true)
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .await;
+                .stderr(std::process::Stdio::null());
+            let _ = with_external_timeout(EXTERNAL_IO_TIMEOUT, command.status()).await;
         }
     });
 }
@@ -296,9 +297,12 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                 let now = Instant::now();
                 if !cosmic_disabled(cosmic_disabled_until, now) {
                     if cosmic_proxy.is_none() {
-                        cosmic_proxy = zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE)
-                            .await
-                            .ok();
+                        cosmic_proxy = with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            zbus::Proxy::new(&c, COSMIC_NAME, COSMIC_PATH, COSMIC_IFACE),
+                        )
+                        .await
+                        .and_then(Result::ok);
                         if cosmic_proxy.is_none() {
                             cosmic_disabled_until = Some(now + std::time::Duration::from_secs(30));
                         } else if let Some(p) = &cosmic_proxy {
@@ -313,7 +317,13 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                         let raw = (pct / 100.0 * cosmic_max as f64)
                             .round()
                             .clamp(0.0, cosmic_max as f64) as i32;
-                        if p.set_property("DisplayBrightness", raw).await.is_ok() {
+                        if with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            p.set_property("DisplayBrightness", raw),
+                        )
+                        .await
+                        .is_some_and(|result| result.is_ok())
+                        {
                             written = true;
                             cosmic_disabled_until = None;
                         } else {
@@ -325,9 +335,12 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                 }
                 if !written && !cosmic_disabled(gnome_disabled_until, Instant::now()) {
                     if gnome_proxy.is_none() {
-                        gnome_proxy = zbus::Proxy::new(&c, GNOME_NAME, GNOME_PATH, GNOME_IFACE)
-                            .await
-                            .ok();
+                        gnome_proxy = with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            zbus::Proxy::new(&c, GNOME_NAME, GNOME_PATH, GNOME_IFACE),
+                        )
+                        .await
+                        .and_then(Result::ok);
                         if gnome_proxy.is_none() {
                             gnome_disabled_until =
                                 Some(Instant::now() + std::time::Duration::from_secs(30));
@@ -335,7 +348,13 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                     }
                     if let Some(p) = &gnome_proxy {
                         let raw = pct.clamp(0.0, 100.0).round() as i32;
-                        if p.set_property("Brightness", raw).await.is_ok() {
+                        if with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            p.set_property("Brightness", raw),
+                        )
+                        .await
+                        .is_some_and(|result| result.is_ok())
+                        {
                             written = true;
                             gnome_disabled_until = None;
                         } else {
@@ -347,9 +366,12 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                 }
                 if !written && !cosmic_disabled(kde_disabled_until, Instant::now()) {
                     if kde_proxy.is_none() {
-                        kde_proxy = zbus::Proxy::new(&c, KDE_NAME, KDE_PATH, KDE_IFACE)
-                            .await
-                            .ok();
+                        kde_proxy = with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            zbus::Proxy::new(&c, KDE_NAME, KDE_PATH, KDE_IFACE),
+                        )
+                        .await
+                        .and_then(Result::ok);
                         match &kde_proxy {
                             None => {
                                 kde_disabled_until =
@@ -369,7 +391,13 @@ pub(super) fn spawn_brightness_worker(q: Arc<LatestQueue<f64>>, conn2: Option<zb
                         let raw = (pct / 100.0 * kde_max as f64)
                             .round()
                             .clamp(0.0, kde_max as f64) as i32;
-                        if p.call_method("setBrightness", &(raw,)).await.is_ok() {
+                        if with_external_timeout(
+                            EXTERNAL_IO_TIMEOUT,
+                            p.call_method("setBrightness", &(raw,)),
+                        )
+                        .await
+                        .is_some_and(|result| result.is_ok())
+                        {
                             written = true;
                             kde_disabled_until = None;
                         } else {

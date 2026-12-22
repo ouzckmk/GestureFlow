@@ -93,7 +93,22 @@ impl Executor {
         if generation != self.gesture_generation() {
             return false;
         }
-        self.dispatch(binding, event).await
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            self.dispatch(binding, event),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.errors.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "[gestureflow] action {} exceeded the 3s dispatch timeout",
+                    binding.action
+                );
+                false
+            }
+        }
     }
 
     #[cfg(test)]
@@ -330,13 +345,17 @@ impl Executor {
                 if app_id.is_empty() {
                     return Ok(false);
                 }
-                let st = tokio::process::Command::new("gtk-launch")
+                let mut command = tokio::process::Command::new("gtk-launch");
+                command
                     .arg(&app_id)
+                    .kill_on_drop(true)
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .await;
-                Ok(st.map(|s| s.success()).unwrap_or(false))
+                    .stderr(std::process::Stdio::null());
+                let status =
+                    cosmic::with_external_timeout(cosmic::EXTERNAL_IO_TIMEOUT, command.status())
+                        .await
+                        .and_then(Result::ok);
+                Ok(status.is_some_and(|status| status.success()))
             }
             "command" => {
                 if event.phase == "end" {

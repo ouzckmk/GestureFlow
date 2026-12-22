@@ -515,8 +515,68 @@ fn virtual_key_set(
 
 struct LoopCtx<'a> {
     shared: &'a Arc<Shared>,
-    cmd_tx: &'a tokio::sync::mpsc::Sender<(Binding, GestureEvent, u64)>,
+    actions: &'a ActionQueue,
     sig_tx: &'a tokio::sync::mpsc::Sender<String>,
+}
+
+type ActionCommand = (Binding, GestureEvent, u64);
+
+#[derive(Clone)]
+struct ActionQueue {
+    cmd_tx: tokio::sync::mpsc::Sender<ActionCommand>,
+    repeat_tx: tokio::sync::watch::Sender<Option<ActionCommand>>,
+    end_tx: tokio::sync::mpsc::Sender<ActionCommand>,
+    end_pending: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EnqueueResult {
+    Queued,
+    RepeatCoalesced,
+    EndDeferred,
+    DroppedWhileEndPending,
+    CancelRequired,
+}
+
+fn try_queue_action(
+    cmd_tx: &tokio::sync::mpsc::Sender<ActionCommand>,
+    repeat_tx: &tokio::sync::watch::Sender<Option<ActionCommand>>,
+    end_tx: &tokio::sync::mpsc::Sender<ActionCommand>,
+    end_pending: &AtomicBool,
+    command: ActionCommand,
+) -> EnqueueResult {
+    if end_pending.load(Ordering::Acquire) {
+        return EnqueueResult::DroppedWhileEndPending;
+    }
+    let is_end = command.1.phase == "end";
+    let is_repeat = command.1.phase == "repeat";
+    if is_end {
+        repeat_tx.send_replace(None);
+    }
+    match cmd_tx.try_send(command) {
+        Ok(()) => {
+            if is_repeat {
+                repeat_tx.send_replace(None);
+            }
+            EnqueueResult::Queued
+        }
+        Err(tokio::sync::mpsc::error::TrySendError::Full(command)) if is_repeat => {
+            repeat_tx.send_replace(Some(command));
+            EnqueueResult::RepeatCoalesced
+        }
+        Err(tokio::sync::mpsc::error::TrySendError::Full(command)) if is_end => {
+            end_pending.store(true, Ordering::Release);
+            match end_tx.try_send(command) {
+                Ok(()) => EnqueueResult::EndDeferred,
+                Err(_) => {
+                    end_pending.store(false, Ordering::Release);
+                    EnqueueResult::CancelRequired
+                }
+            }
+        }
+        Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+        | Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => EnqueueResult::CancelRequired,
+    }
 }
 
 impl<'a> LoopCtx<'a> {
@@ -570,12 +630,36 @@ impl<'a> LoopCtx<'a> {
         }
         let generation = self.shared.executor.gesture_generation();
         let last = format_last_gesture(&gev.key(), &binding.action);
-        if self
-            .cmd_tx
-            .blocking_send((binding, gev.clone(), generation))
-            .is_ok()
-        {
-            *self.shared.last_gesture.lock().unwrap() = Some(last);
+        match try_queue_action(
+            &self.actions.cmd_tx,
+            &self.actions.repeat_tx,
+            &self.actions.end_tx,
+            &self.actions.end_pending,
+            (binding, gev.clone(), generation),
+        ) {
+            EnqueueResult::Queued | EnqueueResult::RepeatCoalesced => {
+                *self.shared.last_gesture.lock().unwrap() = Some(last);
+            }
+            EnqueueResult::EndDeferred => {
+                self.shared.executor.cancel_active_gesture();
+                self.actions.repeat_tx.send_replace(None);
+                *self.shared.last_gesture.lock().unwrap() = Some(last);
+            }
+            EnqueueResult::DroppedWhileEndPending => {
+                st.gate.active_key = None;
+                st.gate.active_action = None;
+                self.shared.physical_active.store(false, Ordering::Relaxed);
+            }
+            EnqueueResult::CancelRequired => {
+                self.shared.executor.errors.fetch_add(1, Ordering::Relaxed);
+                self.shared.executor.cancel_active_gesture();
+                self.actions.repeat_tx.send_replace(None);
+                st.gate.active_key = None;
+                st.gate.active_action = None;
+                if gev.phase == "end" || gev.phase == "tap" {
+                    self.shared.physical_active.store(false, Ordering::Relaxed);
+                }
+            }
         }
     }
 
@@ -833,7 +917,7 @@ fn device_loop(
     virt: Option<evdev::uinput::VirtualDevice>,
     want_grab: bool,
     shared: Arc<Shared>,
-    cmd_tx: tokio::sync::mpsc::Sender<(Binding, GestureEvent, u64)>,
+    actions: ActionQueue,
     sig_tx: tokio::sync::mpsc::Sender<String>,
     dims: DeviceDims,
 ) {
@@ -883,7 +967,7 @@ fn device_loop(
     }
     let ctx = LoopCtx {
         shared: &shared,
-        cmd_tx: &cmd_tx,
+        actions: &actions,
         sig_tx: &sig_tx,
     };
     let mut config_mtime: Option<SystemTime> = std::fs::metadata(&shared.config_path)
@@ -1311,22 +1395,58 @@ async fn main() {
         conn: conn.clone(),
     });
 
-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<(Binding, GestureEvent, u64)>(64);
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<ActionCommand>(64);
+    let (repeat_tx, mut repeat_rx) = tokio::sync::watch::channel::<Option<ActionCommand>>(None);
+    let (end_tx, mut end_rx) = tokio::sync::mpsc::channel::<ActionCommand>(1);
+    let end_pending = Arc::new(AtomicBool::new(false));
+    let action_queue = ActionQueue {
+        cmd_tx: cmd_tx.clone(),
+        repeat_tx: repeat_tx.clone(),
+        end_tx: end_tx.clone(),
+        end_pending: end_pending.clone(),
+    };
     let (sig_tx, mut sig_rx) = tokio::sync::mpsc::channel::<String>(64);
     {
         let ex = executor.clone();
+        let end_pending = end_pending.clone();
         tokio::spawn(async move {
-            while let Some((binding, event, generation)) = cmd_rx.recv().await {
-                ex.dispatch_gated(&binding, &event, generation).await;
+            loop {
+                tokio::select! {
+                    biased;
+                    command = end_rx.recv() => {
+                        let Some((binding, event, _generation)) = command else {
+                            break;
+                        };
+                        end_pending.store(false, Ordering::Release);
+                        ex.dispatch(&binding, &event).await;
+                    }
+                    command = cmd_rx.recv() => {
+                        let Some((binding, event, generation)) = command else {
+                            break;
+                        };
+                        ex.dispatch_gated(&binding, &event, generation).await;
+                    }
+                    changed = repeat_rx.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        let command = repeat_rx.borrow_and_update().clone();
+                        if let Some((binding, event, generation)) = command {
+                            ex.dispatch_gated(&binding, &event, generation).await;
+                        }
+                    }
+                }
             }
         });
     }
     if let Some(c) = conn.clone() {
         tokio::spawn(async move {
             while let Some(info) = sig_rx.recv().await {
-                let _ = c
-                    .emit_signal(None::<&str>, DBUS_PATH, DBUS_NAME, "GestureDetected", &info)
-                    .await;
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    c.emit_signal(None::<&str>, DBUS_PATH, DBUS_NAME, "GestureDetected", &info),
+                )
+                .await;
             }
         });
     }
@@ -1398,7 +1518,7 @@ async fn main() {
                 virt,
                 want_grab,
                 shared2.clone(),
-                cmd_tx.clone(),
+                action_queue.clone(),
                 sig_tx.clone(),
                 dims,
             );
@@ -1780,5 +1900,72 @@ mod gate_tests {
 
         let none = binding(serde_json::json!({"action": "none"}));
         assert!(accepted(true, &none, &evs).is_empty());
+    }
+
+    #[test]
+    fn saturated_action_queue_coalesces_repeats_and_defers_end() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let (repeat_tx, repeat_rx) = tokio::sync::watch::channel(None);
+        let (end_tx, mut end_rx) = tokio::sync::mpsc::channel(1);
+        let end_pending = AtomicBool::new(false);
+        let b = binding(serde_json::json!({"action": "volume_up", "repeat": true}));
+
+        assert_eq!(
+            try_queue_action(
+                &tx,
+                &repeat_tx,
+                &end_tx,
+                &end_pending,
+                (b.clone(), ev("start", 100.0, 0.0), 1)
+            ),
+            EnqueueResult::Queued
+        );
+        assert_eq!(
+            try_queue_action(
+                &tx,
+                &repeat_tx,
+                &end_tx,
+                &end_pending,
+                (b.clone(), ev("repeat", 200.0, 16.0), 1)
+            ),
+            EnqueueResult::RepeatCoalesced
+        );
+        assert_eq!(
+            try_queue_action(
+                &tx,
+                &repeat_tx,
+                &end_tx,
+                &end_pending,
+                (b.clone(), ev("repeat", 300.0, 32.0), 1)
+            ),
+            EnqueueResult::RepeatCoalesced
+        );
+        assert_eq!(repeat_rx.borrow().as_ref().unwrap().1.distance, 300.0);
+
+        assert_eq!(
+            try_queue_action(
+                &tx,
+                &repeat_tx,
+                &end_tx,
+                &end_pending,
+                (b.clone(), ev("end", 300.0, 48.0), 1)
+            ),
+            EnqueueResult::EndDeferred
+        );
+        assert!(repeat_rx.borrow().is_none());
+        assert!(end_pending.load(Ordering::Acquire));
+        assert_eq!(
+            try_queue_action(
+                &tx,
+                &repeat_tx,
+                &end_tx,
+                &end_pending,
+                (b, ev("start", 120.0, 64.0), 2)
+            ),
+            EnqueueResult::DroppedWhileEndPending
+        );
+        let deferred_end = end_rx.try_recv().unwrap();
+        assert_eq!(deferred_end.1.phase, "end");
+        end_pending.store(false, Ordering::Release);
     }
 }
