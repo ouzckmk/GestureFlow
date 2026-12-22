@@ -14,8 +14,8 @@ depends:
   - python3-gobject
   - gtk4
   - libadwaita
-recommends:
   - pulseaudio-utils
+recommends:
   - brightnessctl
 contents:
   - src: rust-daemon/target/release/gestureflow-daemon

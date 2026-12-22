@@ -49,6 +49,17 @@ class SystemdUnitTest(unittest.TestCase):
         )
         self.assertIn("libc6 >= 2.39", readme)
 
+    def test_pactl_provider_is_required_by_binary_packages(self):
+        build_script = self._read("scripts/build-deb.sh")
+        nfpm = self._read("packaging/nfpm.yaml")
+        depends = nfpm.split("depends:\n", 1)[1].split("recommends:\n", 1)[0]
+        recommends = nfpm.split("recommends:\n", 1)[1].split("contents:\n", 1)[0]
+
+        self.assertIn("pulseaudio-utils", build_script)
+        self.assertNotIn("pulseaudio-utils | pipewire-pulse", build_script)
+        self.assertIn("- pulseaudio-utils", depends)
+        self.assertNotIn("pulseaudio-utils", recommends)
+
 
 if __name__ == "__main__":
     unittest.main()

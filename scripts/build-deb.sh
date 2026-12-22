@@ -67,7 +67,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
-Depends: libc6 (>= 2.39), python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libadwaita-1-0, pulseaudio-utils | pipewire-pulse
+Depends: libc6 (>= 2.39), python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libadwaita-1-0, pulseaudio-utils
 Recommends: brightnessctl
 Homepage: https://github.com/ouzckmk/GestureFlow
 Description: Simple touchpad gestures for Linux
