@@ -64,6 +64,15 @@ can assign `tap_2` in the Gestures tab if you want it. Passive mode can
 be toggled directly in the Detection tab (**Exclusive Touchpad Grab**
 off) if gestures conflict with native desktop gestures.
 
+### Custom shortcut keyboard layouts
+
+Shortcut actions emit Linux evdev key codes using **US QWERTY physical
+key positions**; they are not translated from characters through the
+active XKB keyboard layout. The Capture button can therefore record a
+symbol that replays differently on Turkish F/Q and other non-US layouts.
+Use the key name for the physical position expected by the desktop
+shortcut. XKB-aware translation is not currently implemented.
+
 ## Install
 
 **Debian / Ubuntu / Pop!_OS (.deb):** the binary package requires

@@ -105,7 +105,10 @@ class ActionEditor(Adw.Window):
 
         self.sc_entry = Adw.EntryRow(title="Shortcut")
         self.sc_entry.set_text(current.get("shortcut", ""))
-        self.sc_entry.set_tooltip_text("Key combination (e.g. Super+T)")
+        self.sc_entry.set_tooltip_text(
+            "Key combination (e.g. Super+T). Letters and punctuation use "
+            "US QWERTY evdev positions; your active layout may produce different symbols."
+        )
         self.sc_entry.connect("notify::text", lambda *_args: self._validate())
         capture_btn = Gtk.Button(label="Capture")
         capture_btn.set_valign(Gtk.Align.CENTER)

@@ -45,6 +45,14 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("toolbar.set_content(prompt)", src)
         self.assertNotIn("lst.show()", src)
 
+    def test_shortcut_editor_documents_keyboard_layout_mapping(self):
+        editor = self._read("gestureflow/gui/editor.py")
+        readme = self._read("README.md")
+
+        self.assertIn("US QWERTY evdev positions", editor)
+        self.assertIn("US QWERTY physical", readme)
+        self.assertIn("active XKB keyboard layout", readme)
+
     def test_header_bar_has_no_enabled_label_and_no_custom_css(self):
         window_src = self._read("gestureflow/gui/window.py")
         self.assertNotIn('label="Enabled"', window_src)
