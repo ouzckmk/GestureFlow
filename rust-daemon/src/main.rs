@@ -9,7 +9,8 @@ mod recognizer;
 use actions::Executor;
 use config::{load_config, parse_gesture_key, Binding, Config};
 use recognizer::{
-    GestureEvent, Recognizer, ABS_MT_SLOT, ABS_MT_TRACKING_ID, EV_SYN, SYN_DROPPED, SYN_REPORT,
+    GestureEvent, Recognizer, SlotSnapshot, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE,
+    ABS_MT_SLOT, ABS_MT_TOOL_TYPE, ABS_MT_TRACKING_ID, EV_ABS, EV_SYN, SYN_DROPPED, SYN_REPORT,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,17 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const DBUS_NAME: &str = "io.github.GestureFlow.Daemon";
 const DBUS_PATH: &str = "/io/github/GestureFlow/Daemon";
 const VIRTUAL_NAME: &str = "GestureFlow Virtual Touchpad";
+
+nix::ioctl_read_buf!(eviocgmtslots, b'E', 0x0a, i32);
+
+const EV_KEY: u16 = 1;
+
+#[derive(Clone, Debug)]
+struct DeviceSnapshot {
+    current_slot: i32,
+    slots: Vec<SlotSnapshot>,
+    pressed_keys: Vec<u16>,
+}
 
 fn log(msg: &str) {
     println!("[gestureflow] {}", msg);
@@ -289,31 +301,41 @@ fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
 }
 
 fn virtual_release_events(physical_slot: i32) -> Vec<RawEv> {
+    virtual_release_events_with_keys(physical_slot, &[])
+}
+
+fn virtual_release_events_with_keys(physical_slot: i32, supported_keys: &[u16]) -> Vec<RawEv> {
     let mut out = Vec::new();
     for slot in 0..10u16 {
         out.push(RawEv {
-            t: 3,
+            t: EV_ABS,
             c: ABS_MT_SLOT,
             v: slot as i32,
             ts: 0.0,
         });
         out.push(RawEv {
-            t: 3,
+            t: EV_ABS,
             c: ABS_MT_TRACKING_ID,
             v: -1,
             ts: 0.0,
         });
     }
-    for code in [325, 328, 333, 334, 335, 330] {
+    let mut key_codes = vec![325, 328, 333, 334, 335, 330];
+    for code in supported_keys {
+        if !key_codes.contains(code) {
+            key_codes.push(*code);
+        }
+    }
+    for code in key_codes {
         out.push(RawEv {
-            t: 1,
+            t: EV_KEY,
             c: code,
             v: 0,
             ts: 0.0,
         });
     }
     out.push(RawEv {
-        t: 3,
+        t: EV_ABS,
         c: ABS_MT_SLOT,
         v: physical_slot,
         ts: 0.0,
@@ -323,6 +345,161 @@ fn virtual_release_events(physical_slot: i32) -> Vec<RawEv> {
 
 fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice, physical_slot: i32) {
     write_frame(virt, &virtual_release_events(physical_slot));
+}
+
+fn release_all_virtual_with_keys(
+    virt: &mut evdev::uinput::VirtualDevice,
+    physical_slot: i32,
+    supported_keys: &[u16],
+) {
+    write_frame(
+        virt,
+        &virtual_release_events_with_keys(physical_slot, supported_keys),
+    );
+}
+
+fn virtual_snapshot_events(snapshot: &DeviceSnapshot) -> Vec<RawEv> {
+    let mut out = Vec::new();
+    for slot in &snapshot.slots {
+        out.push(RawEv {
+            t: EV_ABS,
+            c: ABS_MT_SLOT,
+            v: slot.slot,
+            ts: 0.0,
+        });
+        out.push(RawEv {
+            t: EV_ABS,
+            c: ABS_MT_TRACKING_ID,
+            v: slot.tracking_id,
+            ts: 0.0,
+        });
+        if slot.tracking_id >= 0 {
+            out.push(RawEv {
+                t: EV_ABS,
+                c: ABS_MT_POSITION_X,
+                v: slot.x,
+                ts: 0.0,
+            });
+            out.push(RawEv {
+                t: EV_ABS,
+                c: ABS_MT_POSITION_Y,
+                v: slot.y,
+                ts: 0.0,
+            });
+            if let Some(pressure) = slot.pressure {
+                out.push(RawEv {
+                    t: EV_ABS,
+                    c: ABS_MT_PRESSURE,
+                    v: pressure,
+                    ts: 0.0,
+                });
+            }
+            if let Some(tool_type) = slot.tool_type {
+                out.push(RawEv {
+                    t: EV_ABS,
+                    c: ABS_MT_TOOL_TYPE,
+                    v: tool_type,
+                    ts: 0.0,
+                });
+            }
+        }
+    }
+    for code in &snapshot.pressed_keys {
+        out.push(RawEv {
+            t: EV_KEY,
+            c: *code,
+            v: 1,
+            ts: 0.0,
+        });
+    }
+    out.push(RawEv {
+        t: EV_ABS,
+        c: ABS_MT_SLOT,
+        v: snapshot.current_slot,
+        ts: 0.0,
+    });
+    out
+}
+
+fn supported_key_codes(dev: &evdev::Device) -> Vec<u16> {
+    dev.supported_keys()
+        .map(|keys| keys.iter().map(|key| key.0).collect())
+        .unwrap_or_default()
+}
+
+fn read_mt_slot_values(
+    dev: &evdev::Device,
+    axis: u16,
+    slot_count: usize,
+) -> std::io::Result<Vec<i32>> {
+    use std::os::unix::io::AsRawFd;
+
+    let mut values = vec![0; slot_count + 1];
+    values[0] = axis as i32;
+    unsafe { eviocgmtslots(dev.as_raw_fd(), &mut values) }.map_err(std::io::Error::from)?;
+    Ok(values[1..].to_vec())
+}
+
+fn read_device_snapshot(dev: &evdev::Device) -> std::io::Result<DeviceSnapshot> {
+    let axes = dev.supported_absolute_axes().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "device has no absolute axes",
+        )
+    })?;
+    for axis in [
+        evdev::AbsoluteAxisType::ABS_MT_SLOT,
+        evdev::AbsoluteAxisType::ABS_MT_POSITION_X,
+        evdev::AbsoluteAxisType::ABS_MT_POSITION_Y,
+        evdev::AbsoluteAxisType::ABS_MT_TRACKING_ID,
+    ] {
+        if !axes.contains(axis) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("device does not support {axis:?}"),
+            ));
+        }
+    }
+    let abs_state = dev.get_abs_state()?;
+    let slot_info = abs_state[ABS_MT_SLOT as usize];
+    let slot_count = slot_info
+        .maximum
+        .checked_sub(slot_info.minimum)
+        .and_then(|count| count.checked_add(1))
+        .and_then(|count| usize::try_from(count).ok())
+        .filter(|count| *count > 0 && *count <= 1024)
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid MT slot range")
+        })?;
+    let tracking_ids = read_mt_slot_values(dev, ABS_MT_TRACKING_ID, slot_count)?;
+    let positions_x = read_mt_slot_values(dev, ABS_MT_POSITION_X, slot_count)?;
+    let positions_y = read_mt_slot_values(dev, ABS_MT_POSITION_Y, slot_count)?;
+    let pressures = if axes.contains(evdev::AbsoluteAxisType::ABS_MT_PRESSURE) {
+        Some(read_mt_slot_values(dev, ABS_MT_PRESSURE, slot_count)?)
+    } else {
+        None
+    };
+    let tool_types = if axes.contains(evdev::AbsoluteAxisType::ABS_MT_TOOL_TYPE) {
+        Some(read_mt_slot_values(dev, ABS_MT_TOOL_TYPE, slot_count)?)
+    } else {
+        None
+    };
+    let slots = (0..slot_count)
+        .map(|index| SlotSnapshot {
+            slot: slot_info.minimum + index as i32,
+            tracking_id: tracking_ids[index],
+            x: positions_x[index],
+            y: positions_y[index],
+            pressure: pressures.as_ref().map(|values| values[index]),
+            tool_type: tool_types.as_ref().map(|values| values[index]),
+        })
+        .collect();
+    let pressed_keys = dev.get_key_state()?.iter().map(|key| key.0).collect();
+    Ok(DeviceSnapshot {
+        current_slot: slot_info.value,
+        slots,
+        pressed_keys,
+    })
 }
 
 fn virtual_key_set(
@@ -837,10 +1014,18 @@ fn device_loop(
                         let ts = sec as f64 * 1000.0 + usec as f64 / 1000.0;
                         if t == EV_SYN && c == SYN_DROPPED {
                             shared.executor.cancel_active_gesture();
+                            if let Some(v) = virt.as_mut() {
+                                release_all_virtual_with_keys(
+                                    v,
+                                    recognizer.current_slot(),
+                                    &supported_key_codes(&dev),
+                                );
+                            }
                             recognizer.reset();
                             st.pending.clear();
                             st.buffer.clear();
                             st.mode = FrameMode::Forward;
+                            st.prev_n = 0;
                             *shared.frame_mode.lock().unwrap() = "forward".to_string();
                             st.gate.active_key = None;
                             st.gate.active_action = None;
@@ -853,6 +1038,24 @@ fn device_loop(
                         if dropping {
                             if t == EV_SYN && c == SYN_REPORT {
                                 dropping = false;
+                                match read_device_snapshot(&dev) {
+                                    Ok(snapshot) => {
+                                        recognizer.resync(snapshot.current_slot, &snapshot.slots);
+                                        st.prev_n = recognizer.active_count();
+                                        shared
+                                            .physical_active
+                                            .store(st.prev_n > 0, Ordering::Relaxed);
+                                        if let Some(v) = virt.as_mut() {
+                                            write_frame(v, &virtual_snapshot_events(&snapshot));
+                                        }
+                                        log("SYN_DROPPED: device state resynchronized");
+                                    }
+                                    Err(e) => {
+                                        log(&format!(
+                                            "SYN_DROPPED: failed to read device state: {e}"
+                                        ));
+                                    }
+                                }
                             }
                             off += 24;
                             continue;
@@ -1230,7 +1433,11 @@ async fn build_dbus_connection(
 
 #[cfg(test)]
 mod virtual_release_tests {
-    use super::{virtual_key_set, virtual_release_events, ABS_MT_SLOT};
+    use super::{
+        virtual_key_set, virtual_release_events, DeviceSnapshot, ABS_MT_POSITION_X,
+        ABS_MT_POSITION_Y, ABS_MT_SLOT, ABS_MT_TRACKING_ID,
+    };
+    use crate::recognizer::SlotSnapshot;
 
     #[test]
     fn release_frame_releases_tool_keys_and_restores_physical_slot() {
@@ -1260,6 +1467,54 @@ mod virtual_release_tests {
         for code in [330, 325, 328, 333, 334, 335] {
             assert!(keys.contains(evdev::Key(code)));
         }
+    }
+
+    #[test]
+    fn dropped_frame_release_clears_supported_keys_without_duplicates() {
+        let events = super::virtual_release_events_with_keys(2, &[272, 330, 272]);
+        let released = events
+            .iter()
+            .filter(|event| event.t == 1 && event.c == 272 && event.v == 0)
+            .count();
+        assert_eq!(released, 1);
+    }
+
+    #[test]
+    fn snapshot_frame_restores_contacts_keys_and_active_slot() {
+        let snapshot = DeviceSnapshot {
+            current_slot: 2,
+            slots: vec![SlotSnapshot {
+                slot: 2,
+                tracking_id: 17,
+                x: 1200,
+                y: 800,
+                pressure: Some(5),
+                tool_type: Some(1),
+            }],
+            pressed_keys: vec![330],
+        };
+        let events = super::virtual_snapshot_events(&snapshot);
+
+        for (event_type, code, value) in [
+            (3, ABS_MT_SLOT, 2),
+            (3, ABS_MT_TRACKING_ID, 17),
+            (3, ABS_MT_POSITION_X, 1200),
+            (3, ABS_MT_POSITION_Y, 800),
+            (1, 330, 1),
+        ] {
+            assert!(events
+                .iter()
+                .any(|event| { event.t == event_type && event.c == code && event.v == value }));
+        }
+        assert_eq!(
+            events
+                .iter()
+                .rev()
+                .find(|event| event.t == 3 && event.c == ABS_MT_SLOT)
+                .unwrap()
+                .v,
+            2
+        );
     }
 }
 

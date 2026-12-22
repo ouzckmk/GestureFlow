@@ -95,6 +95,16 @@ struct Slot {
     seen: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SlotSnapshot {
+    pub slot: i32,
+    pub tracking_id: i32,
+    pub x: i32,
+    pub y: i32,
+    pub pressure: Option<i32>,
+    pub tool_type: Option<i32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum LockKind {
     Swipe,
@@ -201,6 +211,24 @@ impl Recognizer {
         self.empty_frames = 0;
         self.pending_corner = None;
         self.last_frame_ts = 0.0;
+    }
+
+    pub fn resync(&mut self, current_slot: i32, slots: &[SlotSnapshot]) {
+        self.reset();
+        self.cur_slot = current_slot;
+        for snapshot in slots {
+            self.slots.insert(
+                snapshot.slot,
+                Slot {
+                    tracking_id: snapshot.tracking_id,
+                    x: self.norm_x(snapshot.x),
+                    y: self.norm_y(snapshot.y),
+                    pressure: snapshot.pressure.unwrap_or(0),
+                    tool_type: snapshot.tool_type.unwrap_or(1),
+                    seen: snapshot.tracking_id >= 0,
+                },
+            );
+        }
     }
 
     pub fn feed(
@@ -917,6 +945,25 @@ mod tests {
         // A fresh gesture still works after reset.
         let evs = h.swipe(3, -400.0, 0.0);
         assert!(evs.iter().any(|e| e.key() == "swipe_3_left"));
+    }
+
+    #[test]
+    fn resync_restores_active_slots_and_current_slot() {
+        let mut rec = Recognizer::new(RecCfg::default());
+        rec.resync(
+            4,
+            &[SlotSnapshot {
+                slot: 4,
+                tracking_id: 42,
+                x: 1200,
+                y: 800,
+                pressure: Some(5),
+                tool_type: Some(1),
+            }],
+        );
+
+        assert_eq!(rec.active_count(), 1);
+        assert_eq!(rec.current_slot(), 4);
     }
 
     #[test]
