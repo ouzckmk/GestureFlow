@@ -7,14 +7,14 @@ from .common import PRESETS, combo_row
 DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
 DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
 ADVANCED_FIELDS = (
-    ("swipe_start_px", "Swipe start threshold", "px"),
-    ("swipe_step_px", "Swipe step", "px"),
-    ("swipe_min_repeat_ms", "Minimum repeat interval", "ms"),
-    ("tap_max_ms", "Tap max duration", "ms"),
-    ("tap_max_move_px", "Tap max movement", "px"),
-    ("corner_double_ms", "Corner double-tap window", "ms"),
-    ("pinch_start_ratio", "Pinch start ratio", ""),
-    ("pinch_step_ratio", "Pinch step ratio", ""),
+    ("swipe_start_px", "Kaydırma başlangıç eşiği", "px"),
+    ("swipe_step_px", "Kaydırma adımı", "px"),
+    ("swipe_min_repeat_ms", "En kısa tekrar aralığı", "ms"),
+    ("tap_max_ms", "Dokunma süresi üst sınırı", "ms"),
+    ("tap_max_move_px", "Dokunma hareketi üst sınırı", "px"),
+    ("corner_double_ms", "Köşe çift dokunma aralığı", "ms"),
+    ("pinch_start_ratio", "Sıkıştırma başlangıç oranı", ""),
+    ("pinch_step_ratio", "Sıkıştırma adım oranı", ""),
 )
 
 
@@ -36,7 +36,7 @@ class SettingsMixin:
     def _build_settings_page(self):
         page = Adw.PreferencesPage()
 
-        speed_group = Adw.PreferencesGroup(title="Response Speed")
+        speed_group = Adw.PreferencesGroup(title="Tepki Hızı")
         self._preset_radios = {}
         prev = None
         for name in ("hizli", "normal", "yavas"):
@@ -59,15 +59,15 @@ class SettingsMixin:
             self._preset_radios[name] = check
 
         self._preset_custom = Adw.ActionRow(
-            title="Custom thresholds in use",
-            subtitle="Imported profile. Select a mode to return to a preset.",
+            title="Özel eşikler kullanılıyor",
+            subtitle="İçe aktarılmış profil. Bir ön ayar seçerek varsayılana dönün.",
         )
         self._preset_custom.set_visible(False)
         speed_group.add(self._preset_custom)
 
         self._advanced_expander = Adw.ExpanderRow(
-            title="Advanced",
-            subtitle="Technical thresholds for the active preset",
+            title="Gelişmiş",
+            subtitle="Etkin ön ayar için teknik eşikler",
         )
         self._advanced_values = {}
         for field, label, unit in ADVANCED_FIELDS:
@@ -82,26 +82,29 @@ class SettingsMixin:
         speed_group.add(self._advanced_expander)
         page.add(speed_group)
 
-        desk_group = Adw.PreferencesGroup(title="Desktop Environment")
+        desk_group = Adw.PreferencesGroup(title="Masaüstü Ortamı")
         current = self.cfg.get("desktop_preset", "cosmic")
         self._desktop_combo = combo_row(
-            "Desktop Environment",
+            "Masaüstü Ortamı",
             DESKTOP_LABELS,
             DESKTOP_VALUES.index(current) if current in DESKTOP_VALUES else 0,
-            subtitle="Window / workspace shortcut combinations",
+            subtitle="Pencere / çalışma alanı kısayol birleşimleri",
             tooltip_text=(
-                "Adjusts window/workspace shortcut combinations for your desktop: "
-                "maximize (COSMIC Super+M, GNOME Super+Up, KDE Super+PageUp), "
-                "minimize and workspace switching keys."))
-        self._desktop_combo.connect("notify::selected", self._on_desktop_changed)
+                "Pencere/çalışma alanı kısayol birleşimlerini masaüstünüze "
+                "göre ayarlar: büyütme (COSMIC Super+M, GNOME Super+Up, "
+                "KDE Super+PageUp), küçültme ve çalışma alanı değiştirme "
+                "tuşları."))
+        self._desktop_combo.connect(
+            "notify::selected", self._on_desktop_changed)
         desk_group.add(self._desktop_combo)
         page.add(desk_group)
 
-        device_group = Adw.PreferencesGroup(title="Device")
+        device_group = Adw.PreferencesGroup(title="Aygıt")
         self._grab_refreshing = False
         self._grab_switch = Adw.SwitchRow(
-            title="Exclusive Touchpad Grab",
-            subtitle="Turn off for passive mode if gestures conflict with native desktop gestures",
+            title="Özel Dokunmatik Yüzey Yakalama",
+            subtitle=(
+                "Yerel masaüstü jestleriyle çakışırsa pasif mod için kapatın"),
         )
         self._grab_switch.set_active(
             bool((self.cfg.get("device") or {}).get("grab", True)))
@@ -118,7 +121,8 @@ class SettingsMixin:
             return
         self._grab_refreshing = True
         try:
-            switch.set_active(bool((self.cfg.get("device") or {}).get("grab", True)))
+            switch.set_active(
+                bool((self.cfg.get("device") or {}).get("grab", True)))
         finally:
             self._grab_refreshing = False
 
@@ -127,14 +131,16 @@ class SettingsMixin:
             return
         device = self.cfg.setdefault("device", {})
         device["grab"] = bool(switch.get_active())
-        state = "on" if device["grab"] else "off (passive mode)"
+        state = "açık" if device["grab"] else "kapalı (pasif mod)"
 
         def reload_finished(reloaded, reason):
             if reloaded:
-                self._toast(f"Exclusive touchpad grab {state} (sent to service)")
+                self._toast(
+                    f"Dokunmatik yüzey yakalama {state} (servise gönderildi)")
             else:
                 self._toast(
-                    f"Grab setting saved but not sent to the service. Reason: {reason}")
+                    "Yakalama ayarı kaydedildi ancak servise gönderilemedi. "
+                    f"Neden: {reason}")
 
         self._save(reload_finished)
 
@@ -184,11 +190,12 @@ class SettingsMixin:
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Desktop preset applied: {labels.get(name, name)} (sent to service)")
+                    f"Masaüstü ön ayarı uygulandı: "
+                    f"{labels.get(name, name)} (servise gönderildi)")
             else:
                 self._toast(
-                    "Desktop preset saved but not sent to the service. "
-                    f"Reason: {reason}")
+                    "Masaüstü ön ayarı kaydedildi ancak servise "
+                    f"gönderilemedi. Neden: {reason}")
 
         self._save(reload_finished)
 
@@ -202,9 +209,12 @@ class SettingsMixin:
 
         def reload_finished(reloaded, reason):
             if reloaded:
-                self._toast(f"Detection mode applied: {p['label']} (sent to service)")
+                self._toast(
+                    f"Algılama modu uygulandı: {p['label']} "
+                    "(servise gönderildi)")
             else:
                 self._toast(
-                    f"Mode saved but not sent to the service. Reason: {reason}")
+                    f"Mod kaydedildi ancak servise gönderilemedi. "
+                    f"Neden: {reason}")
 
         self._save(reload_finished)

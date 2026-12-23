@@ -5,36 +5,17 @@ import subprocess
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from .common import ACTION_LABELS, _service_reason, run_in_background
+from .common import _service_reason, compact_gesture, run_in_background
 
 SERVICE_UNIT = "gestureflow.service"
 LOG_LINE_COUNT = "200"
 
 
 def _human_gesture(value):
-    """Format 'swipe_4_right -> volume_up' as '4F Swipe Right → Volume Up'."""
+    """Format 'swipe_4_right -> volume_up' as a Turkish summary."""
     if not value:
         return "-"
-    parts = [p.strip() for p in str(value).split("->", 1)]
-    if len(parts) != 2:
-        return str(value)
-    key, action = parts
-    label = ACTION_LABELS.get(action, action)
-    bits = key.split("_")
-    gesture = key
-    if key.startswith("swipe_") and len(bits) == 3:
-        gesture = f"{bits[1]}F Swipe {bits[2].title()}"
-    elif key.startswith("pinch_") and len(bits) == 3:
-        gesture = f"{bits[1]}F Pinch {bits[2].title()}"
-    elif key.startswith("tap_") and len(bits) == 2:
-        gesture = f"{bits[1]}F Tap"
-    elif key.startswith("cornerdbl_") and len(bits) == 3:
-        corner = f"{bits[1].title()}-{bits[2].title()}"
-        gesture = f"Corner Double-Tap {corner}"
-    elif key.startswith("corner_") and len(bits) == 4:
-        corner = f"{bits[2].title()}-{bits[3].title()}"
-        gesture = f"{bits[1]}F Corner {corner}"
-    return f"{gesture} → {label}"
+    return compact_gesture(value)
 
 
 class ServiceMixin:
@@ -45,7 +26,7 @@ class ServiceMixin:
         refresh = Gtk.Button(icon_name="view-refresh-symbolic")
         refresh.add_css_class("flat")
         refresh.set_valign(Gtk.Align.CENTER)
-        refresh.set_tooltip_text("Refresh Status")
+        refresh.set_tooltip_text("Durumu Yenile")
         refresh.connect("clicked", lambda *_: self._refresh_status())
         status_group.set_header_suffix(refresh)
 
@@ -58,7 +39,8 @@ class ServiceMixin:
         card_content.set_margin_end(16)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        self._svc_status_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
+        self._svc_status_icon = Gtk.Image.new_from_icon_name(
+            "view-refresh-symbolic")
         self._svc_status_icon.set_pixel_size(36)
         self._svc_status_icon.set_valign(Gtk.Align.CENTER)
         self._svc_status_icon.add_css_class("dim-label")
@@ -66,12 +48,12 @@ class ServiceMixin:
 
         text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text_box.set_hexpand(True)
-        self._svc_status_title = Gtk.Label(label="Checking…", xalign=0)
+        self._svc_status_title = Gtk.Label(label="Kontrol ediliyor…", xalign=0)
         self._svc_status_title.add_css_class("title-1")
         self._svc_status_title.set_wrap(True)
         text_box.append(self._svc_status_title)
         self._svc_status_detail = Gtk.Label(
-            label="Contacting the service…", xalign=0)
+            label="Servise bağlanılıyor…", xalign=0)
         self._svc_status_detail.add_css_class("dim-label")
         self._svc_status_detail.set_wrap(True)
         text_box.append(self._svc_status_detail)
@@ -81,15 +63,17 @@ class ServiceMixin:
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._svc_restart_btn = Gtk.Button()
         self._svc_restart_btn.set_child(Adw.ButtonContent(
-            icon_name="view-refresh-symbolic", label="Restart"))
-        self._svc_restart_btn.set_tooltip_text("Restart the GestureFlow service")
+            icon_name="view-refresh-symbolic", label="Yeniden Başlat"))
+        self._svc_restart_btn.set_tooltip_text(
+            "GestureFlow servisini yeniden başlat")
         self._svc_restart_btn.connect("clicked", self._on_restart_clicked)
         actions.append(self._svc_restart_btn)
 
         self._svc_copy_btn = Gtk.Button()
         self._svc_copy_btn.set_child(Adw.ButtonContent(
-            icon_name="edit-copy-symbolic", label="Copy Logs"))
-        self._svc_copy_btn.set_tooltip_text("Copy recent service logs to the clipboard")
+            icon_name="edit-copy-symbolic", label="Günlükleri Kopyala"))
+        self._svc_copy_btn.set_tooltip_text(
+            "Son servis günlüklerini panoya kopyala")
         self._svc_copy_btn.connect("clicked", self._on_copy_logs_clicked)
         actions.append(self._svc_copy_btn)
         card_content.append(actions)
@@ -100,12 +84,13 @@ class ServiceMixin:
 
         details_group = Adw.PreferencesGroup()
         self._svc_details = Adw.ExpanderRow(
-            title="Details",
-            subtitle="Device, memory, counters and latency",
+            title="Ayrıntılar",
+            subtitle="Aygıt, bellek, sayaçlar ve gecikme",
         )
         self._svc_rows = {}
-        for title in ("Device", "Uptime & RAM", "Recognized / Dispatched",
-                      "Last Gesture", "Last / Max Latency", "Assigned Gestures"):
+        for title in ("Aygıt", "Çalışma süresi ve RAM",
+                      "Algılanan / Gönderilen", "Son Jest",
+                      "Son / En Yüksek Gecikme", "Atanmış Jestler"):
             row = Adw.ActionRow()
             if hasattr(row, "set_use_markup"):
                 row.set_use_markup(False)
@@ -119,7 +104,7 @@ class ServiceMixin:
             self._svc_details.add_row(row)
             self._svc_rows[title] = value
 
-        self._svc_diag_row = Adw.ActionRow(title="Diagnostics")
+        self._svc_diag_row = Adw.ActionRow(title="Tanılama")
         self._svc_diag_row.set_visible(False)
         self._svc_details.add_row(self._svc_diag_row)
         details_group.add(self._svc_details)
@@ -140,31 +125,32 @@ class ServiceMixin:
             for css_class in ("success", "error", "dim-label"):
                 widget.remove_css_class(css_class)
         if state == "running":
-            title.set_text("Running")
+            title.set_text("Çalışıyor")
             icon.set_from_icon_name("object-select-symbolic")
             for widget in (title, icon):
                 widget.add_css_class("success")
         elif state == "problem":
-            title.set_text("Problem")
+            title.set_text("Sorun")
             icon.set_from_icon_name("dialog-warning-symbolic")
             for widget in (title, icon):
                 widget.add_css_class("error")
         elif state == "restarting":
-            title.set_text("Restarting…")
+            title.set_text("Yeniden başlatılıyor…")
             icon.set_from_icon_name("view-refresh-symbolic")
             for widget in (title, icon):
                 widget.add_css_class("dim-label")
         else:
-            title.set_text("Checking…")
+            title.set_text("Kontrol ediliyor…")
             icon.set_from_icon_name("view-refresh-symbolic")
             for widget in (title, icon):
                 widget.add_css_class("dim-label")
-        if detail is not None:
+        if detail is not None and hasattr(self, "_svc_status_detail"):
             self._svc_status_detail.set_text(detail)
 
     def _schedule_status_refresh(self, delay_ms):
         def refresh_later():
-            self._refresh_status()
+            if getattr(self, "_window_open", True):
+                self._refresh_status()
             return False
 
         GLib.timeout_add(delay_ms, refresh_later)
@@ -178,7 +164,7 @@ class ServiceMixin:
         if btn is not None:
             btn.set_sensitive(False)
         self._set_service_state(
-            "restarting", "Waiting for the service to come back…")
+            "restarting", "Servisin geri gelmesi bekleniyor…")
 
         def restart():
             proc = subprocess.run(
@@ -192,17 +178,17 @@ class ServiceMixin:
             if btn is not None:
                 btn.set_sensitive(True)
             if isinstance(result, Exception):
-                self._toast(f"Could not restart service: {result}")
+                self._toast(f"Servis yeniden başlatılamadı: {result}")
                 self._refresh_status()
                 return
             code, message = result
             if code == 0:
-                self._toast("Service restarted")
+                self._toast("Servis yeniden başlatıldı")
                 self._schedule_status_refresh(600)
                 self._schedule_status_refresh(1800)
             else:
-                detail = message or f"exit code {code}"
-                self._toast(f"Restart failed: {detail}")
+                detail = message or f"çıkış kodu {code}"
+                self._toast(f"Yeniden başlatma başarısız: {detail}")
                 self._refresh_status()
 
         run_in_background(restart, finished)
@@ -228,26 +214,30 @@ class ServiceMixin:
             if btn is not None:
                 btn.set_sensitive(True)
             if isinstance(result, Exception):
-                self._toast(f"Could not read logs: {result}")
+                self._toast(f"Günlükler okunamadı: {result}")
                 return
             code, text, error = result
             if code != 0 and not text:
-                self._toast(f"Could not read logs: {error or f'exit code {code}'}")
+                self._toast(
+                    f"Günlükler okunamadı: {error or f'çıkış kodu {code}'}")
                 return
             if not text or text == "-- No entries --":
-                self._toast("No service logs found")
+                self._toast("Servis günlüğü bulunamadı")
                 return
             self.get_clipboard().set(text)
-            self._toast("Service logs copied")
+            self._toast("Servis günlükleri kopyalandı")
 
         run_in_background(read_logs, finished)
 
     def _refresh_status(self):
+        if not getattr(self, "_window_open", True):
+            return
         request_id = getattr(self, "_status_refresh_id", 0) + 1
         self._status_refresh_id = request_id
 
         def apply_if_current(result):
-            if request_id == self._status_refresh_id:
+            if (request_id == self._status_refresh_id
+                    and getattr(self, "_window_open", True)):
                 self._apply_service_status(result)
 
         run_in_background(self._fetch_service_status, apply_if_current)
@@ -258,7 +248,8 @@ class ServiceMixin:
         data = None
         if proxy is not None:
             try:
-                res = proxy.call_sync("GetStatus", None, Gio.DBusCallFlags.NONE, 800, None)
+                res = proxy.call_sync(
+                    "GetStatus", None, Gio.DBusCallFlags.NONE, 800, None)
                 data = json.loads(res.get_child_value(0).get_string())
             except Exception:  # noqa: BLE001
                 data = None
@@ -276,30 +267,36 @@ class ServiceMixin:
             device = data.get("device_name") or "-"
             if data.get("device_path"):
                 device += f" @ {data.get('device_path')}"
-            self._set_svc("Device", device)
+            self._set_svc("Aygıt", device)
             ram = round((data.get("rss_kb") or 0) / 1024, 1)
-            self._set_svc("Uptime & RAM", f"{data.get('uptime_s')} s • {ram} MB")
             self._set_svc(
-                "Recognized / Dispatched",
+                "Çalışma süresi ve RAM",
+                f"{data.get('uptime_s')} sn • {ram} MB")
+            self._set_svc(
+                "Algılanan / Gönderilen",
                 f"{data.get('recognized')} • {data.get('dispatched')}")
-            self._set_svc("Last Gesture", _human_gesture(data.get("last_gesture")))
             self._set_svc(
-                "Last / Max Latency",
-                f"{data.get('last_dispatch_ms')} ms (max {data.get('max_dispatch_ms')} ms)")
-            self._set_svc("Assigned Gestures", data.get("bindings"))
+                "Son Jest", _human_gesture(data.get("last_gesture")))
+            self._set_svc(
+                "Son / En Yüksek Gecikme",
+                f"{data.get('last_dispatch_ms')} ms "
+                f"(en yüksek {data.get('max_dispatch_ms')} ms)")
+            self._set_svc("Atanmış Jestler", data.get("bindings"))
             if hasattr(self, "_svc_diag_row"):
                 if not data.get("device_path"):
                     self._set_service_state(
                         "problem",
-                        "Service is responding, but no touchpad was found.")
+                        "Servis yanıt veriyor ancak dokunmatik yüzey "
+                        "bulunamadı.")
                     self._svc_diag_row.set_subtitle(
-                        "Touchpad not found — connect the device if needed; "
-                        "check your touchpad's 'input' group membership (groups command).")
+                        "Dokunmatik yüzey bulunamadı — gerekirse aygıtı "
+                        "bağlayın; 'input' grup üyeliğinizi kontrol edin "
+                        "(groups komutu).")
                     self._svc_diag_row.set_visible(True)
                 else:
-                    detail = "Service is responding"
+                    detail = "Servis yanıt veriyor"
                     if not data.get("enabled"):
-                        detail += " • gestures are disabled"
+                        detail += " • jestler kapalı"
                     self._set_service_state("running", detail)
                     self._svc_diag_row.set_visible(False)
             if hasattr(self, "_handle_live_gesture_status"):
@@ -310,13 +307,14 @@ class ServiceMixin:
 
         self._service_reachable = False
         self._set_service_state(
-            "problem", reason or "Service is not responding")
-        for title in ("Device", "Uptime & RAM", "Recognized / Dispatched",
-                      "Last Gesture", "Last / Max Latency", "Assigned Gestures"):
+            "problem", reason or "Servis yanıt vermiyor")
+        for title in ("Aygıt", "Çalışma süresi ve RAM",
+                      "Algılanan / Gönderilen", "Son Jest",
+                      "Son / En Yüksek Gecikme", "Atanmış Jestler"):
             self._set_svc(title, "-")
         if hasattr(self, "_svc_diag_row"):
             self._svc_diag_row.set_subtitle(
-                f"Service is not running (start it with: "
+                f"Servis çalışmıyor (başlatmak için: "
                 f"systemctl --user start gestureflow). {reason}")
             self._svc_diag_row.set_visible(True)
         if hasattr(self, "_handle_live_gesture_status"):
@@ -326,5 +324,7 @@ class ServiceMixin:
             self._update_health_banner(False)
 
     def _refresh_status_cb(self):
+        if not getattr(self, "_window_open", True):
+            return False
         self._refresh_status()
         return True

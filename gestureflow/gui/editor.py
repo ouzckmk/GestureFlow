@@ -10,6 +10,7 @@ from ..models import SHORTCUT_KEY_NAMES, split_shortcut
 from .common import (
     ACTION_LABELS,
     combo_row,
+    gesture_key_label,
     list_apps,
     preserved_extras,
 )
@@ -39,7 +40,7 @@ class ActionEditor(Adw.Window):
 
     def __init__(self, parent, key, current):
         super().__init__(
-            title=f"Choose Action — {key}",
+            title=f"Eylem Seç — {gesture_key_label(key)}",
             transient_for=parent,
             modal=True,
             default_width=460,
@@ -55,10 +56,10 @@ class ActionEditor(Adw.Window):
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn = Gtk.Button(label="İptal")
         cancel_btn.connect("clicked", self._on_cancel)
         header.pack_start(cancel_btn)
-        save_btn = Gtk.Button(label="Save")
+        save_btn = Gtk.Button(label="Kaydet")
         save_btn.add_css_class("suggested-action")
         save_btn.connect("clicked", self._on_save)
         header.pack_end(save_btn)
@@ -68,17 +69,17 @@ class ActionEditor(Adw.Window):
         page = Adw.PreferencesPage()
 
         # Action
-        action_group = Adw.PreferencesGroup(title="Action")
+        action_group = Adw.PreferencesGroup(title="Eylem")
         self._warn = Adw.ActionRow(
-            title="Service not responding",
-            subtitle="Changes are saved but won't take effect until the service starts.",
+            title="Servis yanıt vermiyor",
+            subtitle="Değişiklikler kaydedildi ancak servis başlayana kadar etkili olmaz.",
         )
         self._warn.add_css_class("error")
         self._warn.set_visible(False)
         action_group.add(self._warn)
         action = current.get("action", "none")
         self.combo = combo_row(
-            "Action",
+            "Eylem",
             list(ACTION_LABELS.values()),
             self._action_ids.index(action) if action in self._action_ids else 0)
         self.combo.connect("notify::selected", self._on_action_changed)
@@ -86,32 +87,34 @@ class ActionEditor(Adw.Window):
         page.add(action_group)
 
         # Conditional detail fields
-        details = Adw.PreferencesGroup(title="Details")
+        details = Adw.PreferencesGroup(title="Ayrıntılar")
 
         self._launch_hint = Adw.ActionRow(
-            title="Launcher note",
-            subtitle="This only sends the launcher key. "
-                     "To open a specific app, select “Launch App…” above.",
+            title="Başlatıcı notu",
+            subtitle="Bu yalnızca başlatıcı tuşunu gönderir. "
+                     "Belirli bir uygulamayı açmak için yukarıdan "
+                     "“Uygulama başlat…” seçin.",
         )
         self._launch_hint.set_visible(False)
         details.add(self._launch_hint)
 
-        self.cmd_entry = Adw.EntryRow(title="Command")
+        self.cmd_entry = Adw.EntryRow(title="Komut")
         self.cmd_entry.set_text(current.get("command", ""))
-        self.cmd_entry.set_tooltip_text("e.g. playerctl play-pause")
+        self.cmd_entry.set_tooltip_text("örn. playerctl play-pause")
         self.cmd_entry.connect("notify::text", lambda *_args: self._validate())
         details.add(self.cmd_entry)
 
-        self.sc_entry = Adw.EntryRow(title="Shortcut")
+        self.sc_entry = Adw.EntryRow(title="Kısayol")
         self.sc_entry.set_text(current.get("shortcut", ""))
         self.sc_entry.set_tooltip_text(
-            "Key combination (e.g. Super+T). Letters and punctuation use "
-            "US QWERTY evdev positions; your active layout may produce different symbols."
+            "Tuş birleşimi (örn. Super+T). Harfler ve noktalama işaretleri "
+            "ABD QWERTY evdev konumlarını kullanır; etkin klavye düzeniniz "
+            "farklı semboller üretebilir."
         )
         self.sc_entry.connect("notify::text", lambda *_args: self._validate())
-        capture_btn = Gtk.Button(label="Capture")
+        capture_btn = Gtk.Button(label="Yakala")
         capture_btn.set_valign(Gtk.Align.CENTER)
-        capture_btn.set_tooltip_text("Capture key combination")
+        capture_btn.set_tooltip_text("Tuş birleşimini yakala")
         capture_btn.connect("clicked", self._capture)
         self.sc_entry.add_suffix(capture_btn)
         details.add(self.sc_entry)
@@ -124,67 +127,74 @@ class ActionEditor(Adw.Window):
                     self.app_name = nm
                     break
         self.app_row = Adw.ActionRow(
-            title="Application",
-            subtitle=self.app_name or self.app_id or "No application selected",
+            title="Uygulama",
+            subtitle=self.app_name or self.app_id or "Uygulama seçilmedi",
         )
-        pick_btn = Gtk.Button(label="Select…")
+        pick_btn = Gtk.Button(label="Seç…")
         pick_btn.set_valign(Gtk.Align.CENTER)
         pick_btn.connect("clicked", self._pick_app)
         self.app_row.add_suffix(pick_btn)
         details.add(self.app_row)
 
-        self.ws_spin = _spin_row("Workspace No", float(current.get("workspace", 1)), 1, 9, 1)
+        self.ws_spin = _spin_row(
+            "Çalışma Alanı No", float(current.get("workspace", 1)), 1, 9, 1)
         details.add(self.ws_spin)
 
-        self._error = Adw.ActionRow(title="Validation", subtitle="")
+        self._error = Adw.ActionRow(title="Doğrulama", subtitle="")
         self._error.add_css_class("error")
         self._error.set_visible(False)
         details.add(self._error)
         page.add(details)
 
         # Behavior + fine tuning
-        behavior = Adw.PreferencesGroup(title="Behavior")
-        self.repeat_switch = Adw.SwitchRow(title="Repeat while swiping")
+        behavior = Adw.PreferencesGroup(title="Davranış")
+        self.repeat_switch = Adw.SwitchRow(title="Kaydırırken tekrarla")
         self.repeat_switch.set_active(bool(current.get("repeat")))
         self.repeat_switch.connect(
             "notify::active", lambda *_args: (self._validate(), self._update_fine_tip()))
         behavior.add(self.repeat_switch)
 
-        expander = Adw.ExpanderRow(title="Fine tuning")
+        expander = Adw.ExpanderRow(title="İnce ayar")
         self.gain_spin = _spin_row(
-            "Gain (sensitivity multiplier)", float(current.get("gain", 1.0)), 0.25, 3.0, 0.25)
+            "Kazanç (hassasiyet çarpanı)",
+            float(current.get("gain", 1.0)), 0.25, 3.0, 0.25)
         self.gain_spin.set_tooltip_text(
-            "Multiplies finger travel into value change for volume/brightness. 1.00 = default.")
+            "Ses/parlaklık için parmak hareketini değer değişimine çarpar. "
+            "1.00 = varsayılan.")
         expander.add_row(self.gain_spin)
 
         self.rep_spin = _spin_row(
-            "Repeat interval (ms, 0 = global)", float(int(current.get("repeat_ms", 0))), 0, 500, 10)
+            "Tekrar aralığı (ms, 0 = genel)",
+            float(int(current.get("repeat_ms", 0))), 0, 500, 10)
         self.rep_spin.set_tooltip_text(
-            "Minimum time between repeats for this gesture. 0 = global value from Detection Mode.")
+            "Bu jest için tekrarlar arasındaki en kısa süre. "
+            "0 = Algılama Modu'ndaki genel değer.")
         self.rep_spin.connect("notify::value", lambda *_args: self._update_fine_tip())
         expander.add_row(self.rep_spin)
 
         mode = current.get("step_mode", "continuous")
         self.mode_combo = combo_row(
-            "Trigger mode",
-            ["Continuous repeat", "Step by step", "Once per gesture"],
+            "Tetikleme modu",
+            ["Sürekli tekrar", "Adım adım", "Jest başına bir kez"],
             self._mode_ids.index(mode) if mode in self._mode_ids else 0,
-            subtitle="Continuous: repeats throughout the swipe. "
-                     "Step by step: once per step distance. "
-                     "Once: triggered only once per gesture.")
+            subtitle="Sürekli: kaydırma boyunca tekrarlar. "
+                     "Adım adım: her adım mesafesinde bir kez. "
+                     "Bir kez: jest başına yalnızca bir kez tetiklenir.")
         self.mode_combo.connect(
             "notify::selected",
             lambda *_args: (self._update_step_sensitivity(), self._update_fine_tip()))
         expander.add_row(self.mode_combo)
 
         self.step_spin = _spin_row(
-            "Step distance (units)", float(int(current.get("step_px", 240))), 30, 1000, 20)
+            "Adım mesafesi (birim)",
+            float(int(current.get("step_px", 240))), 30, 1000, 20)
         self.step_spin.set_tooltip_text(
-            "Finger travel required per trigger in step mode (ELAN ≈ 31 units = 1 mm).")
+            "Adım modunda her tetikleme için gereken parmak hareketi "
+            "(ELAN ≈ 31 birim = 1 mm).")
         self.step_spin.connect("notify::value", lambda *_args: self._update_fine_tip())
         expander.add_row(self.step_spin)
 
-        self._fine_tip_row = Adw.ActionRow(title="Tip", subtitle="")
+        self._fine_tip_row = Adw.ActionRow(title="İpucu", subtitle="")
         expander.add_row(self._fine_tip_row)
         behavior.add(expander)
         page.add(behavior)
@@ -252,13 +262,13 @@ class ActionEditor(Adw.Window):
         if hasattr(parent, "_dbus_status_async"):
             parent._dbus_status_async(self._on_daemon_status)
         else:
-            self._on_daemon_status(False, "daemon status API is unavailable")
+            self._on_daemon_status(False, "servis durumu API'si kullanılamıyor")
 
     def _on_daemon_status(self, ok, reason):
         if not ok:
             self._warn.set_subtitle(
-                "Changes are saved but won't take effect until the service starts. "
-                f"Reason: {reason}")
+                "Değişiklikler kaydedildi ancak servis başlayana kadar "
+                f"etkili olmaz. Neden: {reason}")
             self._warn.set_visible(True)
         else:
             self._warn.set_visible(False)
@@ -294,30 +304,40 @@ class ActionEditor(Adw.Window):
         mode = self._selected_mode()
         tips = []
         if action in self.CONTINUOUS:
-            tips.append("Volume/brightness in Continuous mode follows finger position; "
-                        "reverse direction without lifting and the value turns back from where it is. "
-                        "Gain 2.00× halves the finger travel needed.")
+            tips.append(
+                "Ses/parlaklık Sürekli modda parmak konumunu izler; "
+                "parmağınızı kaldırmadan yönü ters çevirirseniz değer "
+                "bulunduğu yerden geri döner. 2.00× kazanç gereken parmak "
+                "hareketini yarıya indirir.")
         elif mode == "once":
-            tips.append("Once per gesture: the action won't repeat even if you keep swiping; "
-                        "lift your fingers and swipe again to trigger it again.")
+            tips.append(
+                "Jest başına bir kez: parmağınızı kaldırmadan kaydırmaya "
+                "devam etseniz bile eylem tekrarlanmaz; yeniden tetiklemek "
+                "için parmaklarınızı kaldırıp tekrar kaydırın.")
         elif mode == "step":
             px = int(self.step_spin.get_value())
-            tips.append(f"Step by step: one trigger per {px} units (≈{px / 31:.0f} mm) of finger travel; "
-                        "changing direction immediately steps the other way. "
-                        "Try 400–500 for calmer switching, 150–200 for faster switching.")
+            tips.append(
+                f"Adım adım: her {px} birimde (≈{px / 31:.0f} mm) bir "
+                "tetikleme; yönü hemen değiştirmek diğer yöne adım atar. "
+                "Daha sakin geçiş için 400–500, daha hızlı geçiş için "
+                "150–200 deneyin.")
         elif action in ("app_next", "app_prev", "workspace_next", "workspace_prev",
                         "workspace_goto", "workspace_overview", "app_launcher"):
-            tips.append("For discrete actions, Step by step is recommended: one app/"
-                        "workspace change per step, so you can stop precisely. Adjust the step "
-                        "distance above to taste.")
+            tips.append(
+                "Ayrık eylemler için Adım adım önerilir: her adımda bir "
+                "uygulama/çalışma alanı değişir, böylece hassas "
+                "durabilirsiniz. Adım mesafesini zevkinize göre ayarlayın.")
         else:
-            tips.append("Trigger mode decides how often a swipe becomes an action. "
-                        "For discrete actions, Step by step or Once gives more control; "
-                        "for continuous actions, Continuous is recommended.")
+            tips.append(
+                "Tetikleme modu bir kaydırmanın ne sıklıkla eyleme "
+                "dönüşeceğini belirler. Ayrık eylemler için Adım adım veya "
+                "Bir kez daha fazla kontrol sağlar; sürekli eylemler için "
+                "Sürekli önerilir.")
         if self.repeat_switch.get_active() and int(self.rep_spin.get_value()) > 0:
-            tips.append(f"Repeat interval {int(self.rep_spin.get_value())} ms: this gesture triggers at most "
-                        "this often.")
-        self._fine_tip_row.set_subtitle("Tip: " + " ".join(tips))
+            tips.append(
+                f"Tekrar aralığı {int(self.rep_spin.get_value())} ms: bu jest "
+                "en fazla bu sıklıkta tetiklenir.")
+        self._fine_tip_row.set_subtitle("İpucu: " + " ".join(tips))
 
     def _update_step_sensitivity(self):
         if hasattr(self, "step_spin"):
@@ -333,33 +353,41 @@ class ActionEditor(Adw.Window):
         if action == "command":
             cmd = self.cmd_entry.get_text().strip()
             if not cmd:
-                reason = "Command cannot be empty: type a command to run, or pick a different action."
+                reason = ("Komut boş olamaz: çalıştırılacak komutu yazın "
+                          "veya farklı bir eylem seçin.")
             else:
                 try:
                     parts = shlex.split(cmd)
                 except ValueError as exc:
                     parts = []
-                    reason = f"Could not parse command ({exc}): check the quoting."
+                    reason = (f"Komut ayrıştırılamadı ({exc}): tırnak "
+                              "işaretlerini kontrol edin.")
                 if parts:
                     tok = parts[0]
                     found = (os.path.isfile(tok) and os.access(tok, os.X_OK)) if "/" in tok \
                         else shutil.which(tok)
                     if not found:
-                        reason = (f"Command not found: '{tok}' is not in PATH. "
-                                  "Use the full path (e.g. /usr/bin/playerctl) or check the spelling.")
+                        reason = (
+                            f"Komut bulunamadı: '{tok}' PATH içinde değil. "
+                            "Tam yolu kullanın (örn. /usr/bin/playerctl) veya "
+                            "yazımı kontrol edin.")
         elif action == "shortcut":
             text = self.sc_entry.get_text().strip()
             if not text:
-                reason = "Shortcut cannot be empty: type a combination or use Capture Keys."
+                reason = ("Kısayol boş olamaz: bir tuş birleşimi yazın veya "
+                          "Yakala düğmesini kullanın.")
             else:
                 known = SHORTCUT_KEY_NAMES
                 for tok in split_shortcut(text):
                     if tok.lower() not in known:
-                        reason = (f"Could not parse shortcut: '{tok.strip()}' is not a known key. "
-                                  "Examples: Super+T, Ctrl+Alt+Left, F5.")
+                        reason = (
+                            f"Kısayol ayrıştırılamadı: '{tok.strip()}' bilinen "
+                            "bir tuş değil. Örnekler: Super+T, "
+                            "Ctrl+Alt+Left, F5.")
                         break
         elif action == "launch" and not getattr(self, "app_id", None):
-            reason = "No application selected: use the Select… button to pick one from the list."
+            reason = ("Uygulama seçilmedi: listeden seçmek için Seç… "
+                      "düğmesini kullanın.")
         if reason:
             self._error.set_subtitle("⚠ " + reason)
             self._error.set_visible(True)
@@ -371,7 +399,7 @@ class ActionEditor(Adw.Window):
 
     def _capture(self, _btn):
         dlg = Adw.Window(
-            title="Capture Shortcut",
+            title="Kısayol Yakala",
             transient_for=self,
             modal=True,
             default_width=360,
@@ -381,10 +409,10 @@ class ActionEditor(Adw.Window):
         self._capture_window = dlg
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        header.set_title_widget(Gtk.Label(label="Capture Shortcut"))
+        header.set_title_widget(Gtk.Label(label="Kısayol Yakala"))
         toolbar.add_top_bar(header)
         prompt = Gtk.Label(
-            label="Press a key combination\n(e.g. Super+T)",
+            label="Bir tuş birleşimine basın\n(örn. Super+T)",
             justify=Gtk.Justification.CENTER,
             xalign=0.5,
         )
@@ -495,7 +523,7 @@ class ActionEditor(Adw.Window):
 
     def _build_app_picker(self):
         dlg = Adw.Window(
-            title="Select Application",
+            title="Uygulama Seç",
             transient_for=self,
             modal=True,
             default_width=520,
@@ -513,7 +541,8 @@ class ActionEditor(Adw.Window):
         content.set_margin_top(12)
         content.set_margin_bottom(12)
         self._picker_search = Gtk.SearchEntry()
-        self._picker_search.set_placeholder_text("Search applications… (e.g. terminal)")
+        self._picker_search.set_placeholder_text(
+            "Uygulama ara… (örn. terminal)")
         self._picker_search.connect(
             "search-changed", lambda entry: self._rebuild_picker_list(entry.get_text()))
         content.append(self._picker_search)
