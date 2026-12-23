@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from gi.repository import Adw, GLib, Gio, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .common import ACTION_LABELS, _service_reason, run_in_background
 

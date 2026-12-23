@@ -61,8 +61,8 @@ def _udev_fix_command(rule_path):
             f"sudo install -m 644 {shlex.quote(rule_path)} "
             "/etc/udev/rules.d/99-gestureflow.rules")
     steps.extend([
-        "printf 'uinput\\n' | sudo tee "
-        "/etc/modules-load.d/gestureflow.conf >/dev/null",
+        ("printf 'uinput\\n' | sudo tee "
+         "/etc/modules-load.d/gestureflow.conf >/dev/null"),
         "sudo udevadm control --reload-rules",
         "(sudo modprobe uinput || true)",
         "sudo udevadm trigger",
