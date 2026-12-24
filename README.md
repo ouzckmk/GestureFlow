@@ -155,7 +155,7 @@ apply too.
 
 ## Compatibility & Status
 
-`v1.4.1` is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
+GestureFlow is tested on **Pop!_OS 26.04 / COSMIC with an ELAN touchpad**
 only. Other distros, desktop environments (GNOME/KDE presets are
 provided but less tested) and touchpad models (Synaptics, Alps, Apple
 Magic Trackpad, ...) are expected to mostly work, but may have rough

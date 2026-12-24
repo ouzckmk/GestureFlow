@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-24
+
+### Added
+
+- The Gestures tab shows the last detected gesture live, with shortcuts
+  to test or tune it.
+- The Service tab has Restart and Copy Logs buttons.
+
+### Changed
+
+- Redesigned settings app: gestures are laid out on a touchpad map, with
+  a list view for narrow windows.
+- `./install.sh` now installs the udev rule and loads the `uinput` module
+  at boot; the `.deb` and `.rpm` packages also load it at boot.
+
 ### Fixed
 
 - With Exclusive Touchpad Grab on, taps with 3 or more fingers that
