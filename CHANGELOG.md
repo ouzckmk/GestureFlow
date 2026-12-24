@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- With Exclusive Touchpad Grab on, taps with 3 or more fingers that
+  trigger an action are no longer also delivered to the desktop, where
+  they could cause an extra middle or right click.
+- A mouse button released during a gesture is now released on the desktop
+  too, instead of staying held after the gesture ends.
+
 ## [1.4.2] - 2026-12-22
 
 ### Fixed
