@@ -12,52 +12,32 @@ DBUS_PATH = "/io/github/GestureFlow/Daemon"
 DBUS_IFACE = "io.github.GestureFlow.Daemon"
 
 ACTION_LABELS = {
-    "none": "— Yok —",
-    "volume_up": "Ses artır",
-    "volume_down": "Ses azalt",
-    "mute": "Sesi aç / kapat",
-    "brightness_up": "Parlaklık artır",
-    "brightness_down": "Parlaklık azalt",
-    "app_next": "Sonraki uygulama (Alt+Tab)",
-    "app_prev": "Önceki uygulama (Alt+Shift+Tab)",
-    "workspace_next": "Sonraki çalışma alanı",
-    "workspace_prev": "Önceki çalışma alanı",
-    "workspace_goto": "Çalışma alanına git (No)",
-    "workspace_overview": "Çalışma alanlarına genel bakış",
-    "app_launcher": "Uygulama başlatıcı (Super)",
-    "window_close": "Pencereyi kapat",
-    "window_maximize": "Pencereyi büyüt",
-    "window_minimize": "Pencereyi küçült",
-    "launch": "Uygulama başlat…",
-    "command": "Komut çalıştır…",
-    "shortcut": "Kısayol ata…",
-    "media_play_pause": "Oynat / Duraklat",
-    "media_next": "Sonraki medya",
-    "media_prev": "Önceki medya",
+    "none": "— None —",
+    "volume_up": "Volume up",
+    "volume_down": "Volume down",
+    "mute": "Mute / unmute",
+    "brightness_up": "Brightness up",
+    "brightness_down": "Brightness down",
+    "app_next": "Next app (Alt+Tab)",
+    "app_prev": "Previous app (Alt+Shift+Tab)",
+    "workspace_next": "Next workspace",
+    "workspace_prev": "Previous workspace",
+    "workspace_goto": "Go to workspace (No)",
+    "workspace_overview": "Workspace overview",
+    "app_launcher": "App launcher (Super)",
+    "window_close": "Close window",
+    "window_maximize": "Maximize window",
+    "window_minimize": "Minimize window",
+    "launch": "Launch app…",
+    "command": "Run command…",
+    "shortcut": "Assign shortcut…",
+    "media_play_pause": "Play / pause",
+    "media_next": "Next track",
+    "media_prev": "Previous track",
 }
-
-COLUMNS = [
-    ("Sol", "left"), ("Sağ", "right"), ("Yukarı", "up"), ("Aşağı", "down"),
-    ("İçe sıkıştır", "pinch_in"), ("Dışa aç", "pinch_out"), ("Dokun", "tap"),
-]
 
 CONTINUOUS_ACTIONS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
 
-DIRECTION_LABELS = {
-    "left": "sola",
-    "right": "sağa",
-    "up": "yukarı",
-    "down": "aşağı",
-    "in": "içe sıkıştır",
-    "out": "dışa aç",
-}
-
-CORNER_LABELS = {
-    "top_left": "sol üst",
-    "top_right": "sağ üst",
-    "bottom_left": "sol alt",
-    "bottom_right": "sağ alt",
-}
 
 # Theme-aware CSS only: every colour comes from libadwaita named colours so
 # light and dark system themes both work without hardcoded values.
@@ -254,7 +234,7 @@ def icon_button(icon_name, label, tooltip=None):
 def short_action_label(action):
     """Compact action name for cards (no shortcut hint or ellipsis)."""
     if action in (None, "none"):
-        return "+ Ata"
+        return "+ Assign"
     label = ACTION_LABELS.get(action, str(action))
     label = label.split(" (", 1)[0]
     return label.rstrip("…").strip()
@@ -309,28 +289,24 @@ def combo_row(title, values, selected=0, subtitle="", tooltip_text=None):
     return row
 
 
-# Material 3 default light tokens
 PRESETS = {
     "hizli": {
-        "label": "Çok Hızlı",
-        "desc": "En düşük eşikler; parmak hareketine anında yanıt.",
-        "summary": "eşik 60 • adım 8 • 4 ms",
+        "label": "Very Fast",
+        "desc": "Lowest thresholds; instant response to finger movement.",
         "values": {"swipe_start_px": 60, "swipe_step_px": 8, "swipe_min_repeat_ms": 4,
                    "tap_max_ms": 260, "tap_max_move_px": 130, "corner_double_ms": 300,
                    "pinch_start_ratio": 0.04, "pinch_step_ratio": 0.015},
     },
     "normal": {
         "label": "Normal",
-        "desc": "Dengeli algılama; hızlı ve güvenilir tetikleme.",
-        "summary": "eşik 95 • adım 12 • 8 ms",
+        "desc": "Balanced detection; fast and reliable triggering.",
         "values": {"swipe_start_px": 95, "swipe_step_px": 12, "swipe_min_repeat_ms": 8,
                    "tap_max_ms": 320, "tap_max_move_px": 160, "corner_double_ms": 350,
                    "pinch_start_ratio": 0.06, "pinch_step_ratio": 0.02},
     },
     "yavas": {
-        "label": "Yavaş",
-        "desc": "Daha yüksek eşikler; yanlışlıkla tetiklemeyi en aza indirir.",
-        "summary": "eşik 180 • adım 28 • 28 ms",
+        "label": "Slow",
+        "desc": "Higher thresholds; minimizes accidental triggers.",
         "values": {"swipe_start_px": 180, "swipe_step_px": 28, "swipe_min_repeat_ms": 28,
                    "tap_max_ms": 380, "tap_max_move_px": 190, "corner_double_ms": 450,
                    "pinch_start_ratio": 0.10, "pinch_step_ratio": 0.04},
@@ -350,7 +326,7 @@ def gesture_key(fingers, col_id):
 
 def binding_summary(binding):
     if not binding or binding.get("action") in (None, "none"):
-        return "Yok"
+        return "None"
     label = ACTION_LABELS.get(binding["action"], binding["action"])
     extra = ""
     if binding["action"] == "launch":
@@ -391,19 +367,45 @@ def gesture_segment(key):
 
 
 def gesture_key_label(key):
-    """Short Turkish label for a gesture key, e.g. '4 parmak sağa'."""
+    """Short label for a gesture key, e.g. '4-finger swipe right'."""
     parsed = parse_gesture_key(key)
     if parsed is None:
         return key
     kind, fingers, direction = parsed
-    if kind in ("swipe", "pinch"):
-        return f"{fingers} parmak {DIRECTION_LABELS[direction]}"
-    if kind == "tap":
-        return f"{fingers} parmak dokunma"
-    if kind == "cornerdbl":
-        return f"{CORNER_LABELS[direction]} köşe çift dokunma"
-    if kind == "corner":
-        return f"{fingers} parmak {CORNER_LABELS[direction]} köşe"
+    if kind == "swipe":
+        if direction == "left":
+            return f"{fingers}-finger swipe left"
+        if direction == "right":
+            return f"{fingers}-finger swipe right"
+        if direction == "up":
+            return f"{fingers}-finger swipe up"
+        if direction == "down":
+            return f"{fingers}-finger swipe down"
+    elif kind == "pinch":
+        if direction == "in":
+            return f"{fingers}-finger pinch in"
+        if direction == "out":
+            return f"{fingers}-finger pinch out"
+    elif kind == "tap":
+        return f"{fingers}-finger tap"
+    elif kind == "cornerdbl":
+        if direction == "top_left":
+            return "top-left corner double-tap"
+        if direction == "top_right":
+            return "top-right corner double-tap"
+        if direction == "bottom_left":
+            return "bottom-left corner double-tap"
+        if direction == "bottom_right":
+            return "bottom-right corner double-tap"
+    elif kind == "corner":
+        if direction == "top_left":
+            return f"{fingers}-finger top-left corner"
+        if direction == "top_right":
+            return f"{fingers}-finger top-right corner"
+        if direction == "bottom_left":
+            return f"{fingers}-finger bottom-left corner"
+        if direction == "bottom_right":
+            return f"{fingers}-finger bottom-right corner"
     return key
 
 
@@ -411,13 +413,13 @@ def compact_gesture(value):
     """Format a GetStatus last_gesture value for the live gesture readout.
 
     Example: 'swipe_4_right -> volume_up' becomes
-    '4 parmak sağa → Ses artır'.
+    '4-finger swipe right → Volume up'.
     """
     key, action = split_last_gesture(value)
     if key is None:
         return str(value) if value else "-"
     if action in (None, "none"):
-        label = "Atanmamış"
+        label = "Unassigned"
     else:
         label = ACTION_LABELS.get(action, action)
     return f"{gesture_key_label(key)} → {label}"
@@ -481,21 +483,21 @@ def _service_reason():
                            check=False, capture_output=True, text=True, timeout=3)
         state = (r.stdout or "").strip()
         if state == "active":
-            return ("servis etkin görünüyor ancak D-Bus yanıt vermiyor "
-                    "(karışık sürüm çalışıyor olabilir); "
-                    "'systemctl --user restart gestureflow' deneyin")
+            return ("service looks active but D-Bus is not responding (a mixed "
+                    "version may be running); try 'systemctl --user restart "
+                    "gestureflow'")
         if state == "failed":
             res = subprocess.run(["systemctl", "--user", "show", "-p", "Result",
                                   "--value", "gestureflow.service"],
                                  check=False, capture_output=True, text=True,
                                  timeout=3).stdout.strip()
-            return (f"servis çöktü (Result={res or '?'}); son günlük satırları: "
+            return (f"service failed (Result={res or '?'}); recent log lines: "
                     "journalctl --user -u gestureflow -n 20")
         if state == "inactive":
-            return ("servis durdurulmuş; başlatmak için: "
+            return ("service is stopped; to start it: "
                     "'systemctl --user start gestureflow'")
         if "could not be found" in (r.stderr or "") or state == "not-found":
-            return "servis birimi kurulu değil; ./install.sh çalıştırın"
-        return f"systemctl durumu: {state or 'bilinmiyor'}"
+            return "service unit is not installed; run ./install.sh"
+        return f"systemctl state: {state or 'unknown'}"
     except Exception as exc:  # noqa: BLE001
-        return f"durum sorgulanamadı ({exc})"
+        return f"could not query status ({exc})"

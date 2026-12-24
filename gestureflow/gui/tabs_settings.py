@@ -7,14 +7,14 @@ from .common import PRESETS, combo_row
 DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
 DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
 ADVANCED_FIELDS = (
-    ("swipe_start_px", "Kaydırma başlangıç eşiği", "px"),
-    ("swipe_step_px", "Kaydırma adımı", "px"),
-    ("swipe_min_repeat_ms", "En kısa tekrar aralığı", "ms"),
-    ("tap_max_ms", "Dokunma süresi üst sınırı", "ms"),
-    ("tap_max_move_px", "Dokunma hareketi üst sınırı", "px"),
-    ("corner_double_ms", "Köşe çift dokunma aralığı", "ms"),
-    ("pinch_start_ratio", "Sıkıştırma başlangıç oranı", ""),
-    ("pinch_step_ratio", "Sıkıştırma adım oranı", ""),
+    ("swipe_start_px", "Swipe start threshold", "px"),
+    ("swipe_step_px", "Swipe step", "px"),
+    ("swipe_min_repeat_ms", "Min repeat interval", "ms"),
+    ("tap_max_ms", "Tap duration limit", "ms"),
+    ("tap_max_move_px", "Tap movement limit", "px"),
+    ("corner_double_ms", "Corner double-tap window", "ms"),
+    ("pinch_start_ratio", "Pinch start ratio", ""),
+    ("pinch_step_ratio", "Pinch step ratio", ""),
 )
 
 
@@ -36,7 +36,7 @@ class SettingsMixin:
     def _build_settings_page(self):
         page = Adw.PreferencesPage()
 
-        speed_group = Adw.PreferencesGroup(title="Tepki Hızı")
+        speed_group = Adw.PreferencesGroup(title="Response Speed")
         self._preset_radios = {}
         prev = None
         for name in ("hizli", "normal", "yavas"):
@@ -59,15 +59,15 @@ class SettingsMixin:
             self._preset_radios[name] = check
 
         self._preset_custom = Adw.ActionRow(
-            title="Özel eşikler kullanılıyor",
-            subtitle="İçe aktarılmış profil. Bir ön ayar seçerek varsayılana dönün.",
+            title="Custom thresholds in use",
+            subtitle="Imported profile. Pick a preset to return to the default.",
         )
         self._preset_custom.set_visible(False)
         speed_group.add(self._preset_custom)
 
         self._advanced_expander = Adw.ExpanderRow(
-            title="Gelişmiş",
-            subtitle="Etkin ön ayar için teknik eşikler",
+            title="Advanced",
+            subtitle="Technical thresholds for the active preset",
         )
         self._advanced_values = {}
         for field, label, unit in ADVANCED_FIELDS:
@@ -82,29 +82,28 @@ class SettingsMixin:
         speed_group.add(self._advanced_expander)
         page.add(speed_group)
 
-        desk_group = Adw.PreferencesGroup(title="Masaüstü Ortamı")
+        desk_group = Adw.PreferencesGroup(title="Desktop Environment")
         current = self.cfg.get("desktop_preset", "cosmic")
         self._desktop_combo = combo_row(
-            "Masaüstü Ortamı",
+            "Desktop Environment",
             DESKTOP_LABELS,
             DESKTOP_VALUES.index(current) if current in DESKTOP_VALUES else 0,
-            subtitle="Pencere / çalışma alanı kısayol birleşimleri",
+            subtitle="Window / workspace shortcut combinations",
             tooltip_text=(
-                "Pencere/çalışma alanı kısayol birleşimlerini masaüstünüze "
-                "göre ayarlar: büyütme (COSMIC Super+M, GNOME Super+Up, "
-                "KDE Super+PageUp), küçültme ve çalışma alanı değiştirme "
-                "tuşları."))
+                "Adjusts window/workspace shortcuts for your desktop: "
+                "maximize (COSMIC Super+M, GNOME Super+Up, KDE Super+PageUp), "
+                "minimize and workspace switching keys."))
         self._desktop_combo.connect(
             "notify::selected", self._on_desktop_changed)
         desk_group.add(self._desktop_combo)
         page.add(desk_group)
 
-        device_group = Adw.PreferencesGroup(title="Aygıt")
+        device_group = Adw.PreferencesGroup(title="Device")
         self._grab_refreshing = False
         self._grab_switch = Adw.SwitchRow(
-            title="Özel Dokunmatik Yüzey Yakalama",
+            title="Exclusive Touchpad Grab",
             subtitle=(
-                "Yerel masaüstü jestleriyle çakışırsa pasif mod için kapatın"),
+                "Turn off for passive mode if it conflicts with native desktop gestures"),
         )
         self._grab_switch.set_active(
             bool((self.cfg.get("device") or {}).get("grab", True)))
@@ -131,16 +130,16 @@ class SettingsMixin:
             return
         device = self.cfg.setdefault("device", {})
         device["grab"] = bool(switch.get_active())
-        state = "açık" if device["grab"] else "kapalı (pasif mod)"
+        state = "on" if device["grab"] else "off (passive mode)"
 
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Dokunmatik yüzey yakalama {state} (servise gönderildi)")
+                    f"Touchpad grab {state} (sent to service)")
             else:
                 self._toast(
-                    "Yakalama ayarı kaydedildi ancak servise gönderilemedi. "
-                    f"Neden: {reason}")
+                    "Grab setting saved but could not send to service. "
+                    f"Reason: {reason}")
 
         self._save(reload_finished)
 
@@ -190,12 +189,12 @@ class SettingsMixin:
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Masaüstü ön ayarı uygulandı: "
-                    f"{labels.get(name, name)} (servise gönderildi)")
+                    f"Desktop preset applied: "
+                    f"{labels.get(name, name)} (sent to service)")
             else:
                 self._toast(
-                    "Masaüstü ön ayarı kaydedildi ancak servise "
-                    f"gönderilemedi. Neden: {reason}")
+                    "Desktop preset saved but could not send to service. "
+                    f"Reason: {reason}")
 
         self._save(reload_finished)
 
@@ -210,11 +209,11 @@ class SettingsMixin:
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Algılama modu uygulandı: {p['label']} "
-                    "(servise gönderildi)")
+                    f"Detection mode applied: {p['label']} "
+                    "(sent to service)")
             else:
                 self._toast(
-                    f"Mod kaydedildi ancak servise gönderilemedi. "
-                    f"Neden: {reason}")
+                    "Mode saved but could not send to service. "
+                    f"Reason: {reason}")
 
         self._save(reload_finished)

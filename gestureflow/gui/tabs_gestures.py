@@ -30,19 +30,19 @@ def segment_gesture_specs(seg):
     """Cards for one wide-map segment: (key, caption, column, row)."""
     if seg == "corners":
         return [
-            ("cornerdbl_top_left", "↖ Sol üst", 0, 0),
-            ("cornerdbl_top_right", "↗ Sağ üst", 2, 0),
-            ("cornerdbl_bottom_left", "↙ Sol alt", 0, 2),
-            ("cornerdbl_bottom_right", "↘ Sağ alt", 2, 2),
+            ("cornerdbl_top_left", "↖ Top left", 0, 0),
+            ("cornerdbl_top_right", "↗ Top right", 2, 0),
+            ("cornerdbl_bottom_left", "↙ Bottom left", 0, 2),
+            ("cornerdbl_bottom_right", "↘ Bottom right", 2, 2),
         ]
     n = int(seg)
     return [
-        (f"swipe_{n}_up", "↑ Yukarı", 1, 0),
-        (f"swipe_{n}_left", "← Sola", 0, 1),
-        (f"swipe_{n}_right", "→ Sağa", 2, 1),
-        (f"swipe_{n}_down", "↓ Aşağı", 1, 2),
-        (f"pinch_{n}_in", "⤡ İçe sıkıştır", 0, 2),
-        (f"pinch_{n}_out", "⤢ Dışa aç", 2, 2),
+        (f"swipe_{n}_up", "↑ Up", 1, 0),
+        (f"swipe_{n}_left", "← Left", 0, 1),
+        (f"swipe_{n}_right", "→ Right", 2, 1),
+        (f"swipe_{n}_down", "↓ Down", 1, 2),
+        (f"pinch_{n}_in", "⤡ Pinch in", 0, 2),
+        (f"pinch_{n}_out", "⤢ Pinch out", 2, 2),
     ]
 
 
@@ -66,27 +66,27 @@ def binding_notes(binding):
     if b.get("app_name") or b.get("app_id"):
         parts.append(b.get("app_name") or b.get("app_id"))
     if b.get("workspace"):
-        parts.append(f"Çalışma alanı {b['workspace']}")
+        parts.append(f"Workspace {b['workspace']}")
     repeat = bool(b.get("repeat"))
     mode = b.get("step_mode") or "continuous"
     if mode == "once":
-        parts.append("Bir kez")
+        parts.append("Once")
     elif repeat and action not in REPEAT_DEFAULT_ACTIONS:
-        parts.append("Tekrarla")
+        parts.append("Repeat")
     elif not repeat and action in REPEAT_DEFAULT_ACTIONS:
-        parts.append("Tekrar kapalı")
+        parts.append("Repeat off")
     gain = b.get("gain")
     if gain not in (None, 1.0):
-        parts.append(f"kazanç {gain}×")
+        parts.append(f"gain {gain}×")
     if b.get("repeat_ms"):
-        parts.append(f"tekrar {b['repeat_ms']} ms")
+        parts.append(f"repeat {b['repeat_ms']} ms")
     if mode == "step":
         step_px = b.get("step_px", 240)
         default_step = STEP_DEFAULTS.get(action)
         if default_step is None or step_px != default_step:
-            parts.append(f"Adım {step_px}")
+            parts.append(f"Step {step_px}")
     elif mode == "continuous" and action in STEP_DEFAULTS:
-        parts.append("Sürekli")
+        parts.append("Continuous")
     return " • ".join(parts)
 
 
@@ -104,8 +104,8 @@ class GesturesMixin:
         page.set_margin_end(24)
 
         selector_items = [
-            (n, f"{n} parmak") for n in FINGER_COUNTS
-        ] + [("corners", "Köşeler")]
+            (n, f"{n} fingers") for n in FINGER_COUNTS
+        ] + [("corners", "Corners")]
         seg_box, buttons = segment_box(selector_items, self._on_segment_toggled)
         self._segments.update(buttons)
         self._segment_selector = seg_box
@@ -159,21 +159,21 @@ class GesturesMixin:
         live.set_size_request(-1, 64)
         self._live_banner = live
 
-        self._live_label = Gtk.Label(label="Algılandı: —", xalign=0)
+        self._live_label = Gtk.Label(label="Detected: —", xalign=0)
         self._live_label.set_hexpand(True)
         self._live_label.set_wrap(True)
         live.append(self._live_label)
 
         self._live_test_btn = icon_button(
-            "media-playback-start-symbolic", "Dene",
-            "Son algılanan jesti dene")
+            "media-playback-start-symbolic", "Test",
+            "Test the last detected gesture")
         self._live_test_btn.add_css_class("flat")
         self._live_test_btn.connect("clicked", self._on_live_test_clicked)
         live.append(self._live_test_btn)
 
         self._live_settings_btn = icon_button(
-            "emblem-system-symbolic", "Ayarla",
-            "Son algılanan jesti ayarla")
+            "emblem-system-symbolic", "Tune",
+            "Tune the last detected gesture")
         self._live_settings_btn.add_css_class("flat")
         self._live_settings_btn.connect(
             "clicked", self._on_live_settings_clicked)
@@ -182,8 +182,8 @@ class GesturesMixin:
         bottom.append(live)
 
         swap_btn = icon_button(
-            "object-flip-horizontal-symbolic", "Yönleri ters çevir",
-            "Bu bölümdeki yönleri ters çevir")
+            "object-flip-horizontal-symbolic", "Reverse Directions",
+            "Reverse directions in this section")
         swap_btn.add_css_class("gf-swap")
         swap_btn.set_halign(Gtk.Align.CENTER)
         swap_btn.connect("clicked", lambda _b: self._on_global_swap())
@@ -239,7 +239,7 @@ class GesturesMixin:
         cap.set_halign(Gtk.Align.FILL)
         content.append(cap)
 
-        action = Gtk.Label(label="+ Ata ▾", xalign=0.5)
+        action = Gtk.Label(label="+ Assign ▾", xalign=0.5)
         action.add_css_class("gf-card-action")
         action.set_halign(Gtk.Align.FILL)
         action.set_ellipsize(Pango.EllipsizeMode.END)
@@ -286,7 +286,7 @@ class GesturesMixin:
             icon.add_css_class("dim-label")
             icon.set_halign(Gtk.Align.CENTER)
             inner.append(icon)
-            hint = Gtk.Label(label="Köşeye çift dokun")
+            hint = Gtk.Label(label="Double-tap a corner")
             hint.add_css_class("gf-pad-hint")
             hint.set_halign(Gtk.Align.CENTER)
             hint.set_justify(Gtk.Justification.CENTER)
@@ -303,7 +303,7 @@ class GesturesMixin:
                 dots.append(dot)
             inner.append(dots)
             tap_card = self._make_card(
-                f"tap_{n}", "● Dokun", height=60, css_extra="gf-tap")
+                f"tap_{n}", "● Tap", height=60, css_extra="gf-tap")
             inner.append(tap_card)
 
         pad.append(inner)
@@ -329,14 +329,14 @@ class GesturesMixin:
         play = Gtk.Button(icon_name="media-playback-start-symbolic")
         play.add_css_class("flat")
         play.set_valign(Gtk.Align.CENTER)
-        play.set_tooltip_text(f"Jest dene: {gesture_key_label(key)}")
+        play.set_tooltip_text(f"Test gesture: {gesture_key_label(key)}")
         play.connect("clicked", self._on_row_test_clicked, key)
         row.add_suffix(play)
 
         tune = Gtk.Button(icon_name="emblem-system-symbolic")
         tune.add_css_class("flat")
         tune.set_valign(Gtk.Align.CENTER)
-        tune.set_tooltip_text("İnce ayarlar")
+        tune.set_tooltip_text("Fine-tuning")
         tune.connect("clicked", self._on_detail_clicked, key)
         row.add_suffix(tune)
 
@@ -345,30 +345,30 @@ class GesturesMixin:
         return row
 
     def _build_finger_group(self, n):
-        group = Adw.PreferencesGroup(title=f"{n} Parmak")
+        group = Adw.PreferencesGroup(title=f"{n} Fingers")
         rows_def = [
-            (f"swipe_{n}_left", "Sola kaydır", "go-previous-symbolic"),
-            (f"swipe_{n}_right", "Sağa kaydır", "go-next-symbolic"),
-            (f"swipe_{n}_up", "Yukarı kaydır", "go-up-symbolic"),
-            (f"swipe_{n}_down", "Aşağı kaydır", "go-down-symbolic"),
-            (f"pinch_{n}_in", "İçe sıkıştır", "zoom-out-symbolic"),
-            (f"pinch_{n}_out", "Dışa aç", "zoom-in-symbolic"),
-            (f"tap_{n}", "Dokun", None),
+            (f"swipe_{n}_left", "Swipe left", "go-previous-symbolic"),
+            (f"swipe_{n}_right", "Swipe right", "go-next-symbolic"),
+            (f"swipe_{n}_up", "Swipe up", "go-up-symbolic"),
+            (f"swipe_{n}_down", "Swipe down", "go-down-symbolic"),
+            (f"pinch_{n}_in", "Pinch in", "zoom-out-symbolic"),
+            (f"pinch_{n}_out", "Pinch out", "zoom-in-symbolic"),
+            (f"tap_{n}", "Tap", None),
         ]
         for key, label, icon_name in rows_def:
             group.add(self._direction_row(key, label, icon_name))
         return group
 
     def _build_corners_group(self):
-        group = Adw.PreferencesGroup(title="Köşeler")
+        group = Adw.PreferencesGroup(title="Corners")
         group.set_description(
-            "Bir köşeye hızlıca çift dokunun (parmak sayısı fark etmez). "
-            "Tek dokunma, o parmak sayısının normal dokunma atamasını tetikler.")
+            "Quickly double-tap a corner (any finger count). "
+            "A single tap triggers that finger count's normal tap binding.")
         rows_def = [
-            ("cornerdbl_top_left", "Sol üst köşe"),
-            ("cornerdbl_top_right", "Sağ üst köşe"),
-            ("cornerdbl_bottom_left", "Sol alt köşe"),
-            ("cornerdbl_bottom_right", "Sağ alt köşe"),
+            ("cornerdbl_top_left", "Top left corner"),
+            ("cornerdbl_top_right", "Top right corner"),
+            ("cornerdbl_bottom_left", "Bottom left corner"),
+            ("cornerdbl_bottom_right", "Bottom right corner"),
         ]
         for key, label in rows_def:
             group.add(self._direction_row(key, label))
@@ -400,7 +400,7 @@ class GesturesMixin:
         if getattr(self, "_current_segment", None) == "corners":
             pairs = [("cornerdbl_top_left", "cornerdbl_top_right"),
                      ("cornerdbl_bottom_left", "cornerdbl_bottom_right")]
-            self._swap_pairs(pairs, "Köşe yönleri ters çevrildi")
+            self._swap_pairs(pairs, "Corner directions reversed")
         else:
             self._swap_row(self._current_finger)
 
@@ -435,7 +435,7 @@ class GesturesMixin:
             label = widgets.get("label")
             if label is not None:
                 if unassigned:
-                    label.set_text("+ Ata ▾")
+                    label.set_text("+ Assign ▾")
                 else:
                     label.set_text(f"{short_action_label(action)} ▾")
             root = widgets.get("root")
@@ -448,7 +448,7 @@ class GesturesMixin:
             if button is not None:
                 if unassigned:
                     tip = (f"{gesture_key_label(key)}\n"
-                           "Atanmamış — eylem seçmek için tıklayın")
+                           "Unassigned — click to choose an action")
                 else:
                     summary = binding_summary(b)
                     notes = binding_notes(b)
@@ -592,17 +592,17 @@ class GesturesMixin:
             text = compact_gesture(raw)
             if label is not None:
                 markup = (
-                    "Algılandı: <b>"
+                    "Detected: <b>"
                     f"{GLib.markup_escape_text(text)}"
                     "</b>"
                 )
                 if hasattr(label, "set_markup"):
                     label.set_markup(markup)
                 else:
-                    label.set_text(f"Algılandı: {text}")
+                    label.set_text(f"Detected: {text}")
         else:
             if label is not None:
-                label.set_text("Algılandı: —")
+                label.set_text("Detected: —")
         self._last_gesture_key = key
         self._set_live_sensitive(bool(key))
 
@@ -665,12 +665,12 @@ class GesturesMixin:
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Kaydedildi: {gesture_key_label(key)} → "
-                    f"{binding_summary(binding)} (servise gönderildi)")
+                    f"Saved: {gesture_key_label(key)} → "
+                    f"{binding_summary(binding)} (sent to service)")
             else:
                 self._toast(
-                    f"Kaydedildi ancak servise gönderilemedi "
-                    f"({gesture_key_label(key)}). Neden: {reason}")
+                    f"Saved but could not send to service "
+                    f"({gesture_key_label(key)}). Reason: {reason}")
 
         saved = self._save(reload_finished)
         self._refresh_cells()
@@ -710,32 +710,32 @@ class GesturesMixin:
         def finished(result, reason):
             if result is True:
                 self._toast(
-                    f"Test jesti gönderildi: {gesture_key_label(key)}")
+                    f"Test gesture sent: {gesture_key_label(key)}")
             elif result is False:
                 self._toast(
-                    f"Test reddedildi ({gesture_key_label(key)}): servis "
-                    "kabul etmedi (jestler kapalı, atanmamış veya başka bir "
-                    "jest sürüyor olabilir)")
+                    f"Test rejected ({gesture_key_label(key)}): service "
+                    "did not accept it (gestures may be disabled, unassigned "
+                    "or another gesture may be in progress)")
             else:
                 self._toast(
-                    f"Test jesti gönderilemedi ({gesture_key_label(key)}). "
-                    f"Neden: {reason}")
+                    f"Could not send test gesture ({gesture_key_label(key)}). "
+                    f"Reason: {reason}")
 
         self._dbus_test_async(key, finished)
 
     def _confirm_side_effect_test(self, key, action, binding):
         if action == "window_close":
-            detail = "odaktaki pencereyi kapatacak"
+            detail = "will close the focused window"
         else:
             detail = (
-                "şu komutu çalıştıracak: "
+                "will run this command: "
                 f"{binding.get('command', '')}")
         dlg = Adw.AlertDialog(
-            heading="Test jesti çalıştırılsın mı?",
-            body=f"Bu test {detail} ({gesture_key_label(key)}).",
+            heading="Run test gesture?",
+            body=f"This test {detail} ({gesture_key_label(key)}).",
         )
-        dlg.add_response("cancel", "İptal")
-        dlg.add_response("run", "Testi Çalıştır")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("run", "Run Test")
         dlg.set_response_appearance("run", Adw.ResponseAppearance.SUGGESTED)
         dlg.set_default_response("cancel")
         dlg.set_close_response("cancel")
@@ -757,7 +757,7 @@ class GesturesMixin:
         action = ACTION_KEYS[idx]
         self._apply_action_choice(key, action)
 
-    def _swap_pairs(self, pairs, msg="Yönler ters çevrildi"):
+    def _swap_pairs(self, pairs, msg="Directions reversed"):
         bindings = dict(self.cfg.get("bindings") or {})
         for a, b in pairs:
             va, vb = bindings.pop(a, None), bindings.pop(b, None)
@@ -769,8 +769,8 @@ class GesturesMixin:
 
         def reload_finished(reloaded, reason):
             status = (
-                "servise gönderildi" if reloaded
-                else f"servise gönderilemedi: {reason}"
+                "sent to service" if reloaded
+                else f"could not send to service: {reason}"
             )
             self._toast(f"{msg} ({status})")
 
@@ -780,7 +780,7 @@ class GesturesMixin:
             return
 
     def _swap_pair(self, a, b):
-        self._swap_pairs([(a, b)], f"Yönler ters çevrildi: {a} ↔ {b}")
+        self._swap_pairs([(a, b)], f"Directions reversed: {a} ↔ {b}")
 
     def _on_swap_clicked(self, _btn, fingers):
         self._swap_row(fingers)
@@ -803,12 +803,12 @@ class GesturesMixin:
 
         def reload_finished(reloaded, reason):
             status = (
-                "servise gönderildi" if reloaded
-                else f"servise gönderilemedi: {reason}")
+                "sent to service" if reloaded
+                else f"could not send to service: {reason}")
             right = binding_summary(bindings.get(f"swipe_{fingers}_right"))
             self._toast(
-                f"{fingers} parmak yönleri ters çevrildi "
-                f"(sağ: {right}) ({status})")
+                f"{fingers}-finger directions reversed "
+                f"(right: {right}) ({status})")
 
         if not self._save(reload_finished):
             self._refresh_cells()

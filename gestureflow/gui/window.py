@@ -91,29 +91,29 @@ def _import_plan(current_cfg, new_cfg):
     lines = []
     if removed:
         lines.append(
-            f"Kaldırılacak bağlama ({len(removed)}): {', '.join(removed)}")
+            f"Binding to remove ({len(removed)}): {', '.join(removed)}")
     if added:
-        lines.append(f"Eklenecek bağlama ({len(added)}): {', '.join(added)}")
+        lines.append(f"Binding to add ({len(added)}): {', '.join(added)}")
     if changed:
         lines.append(
-            f"Değiştirilecek bağlama ({len(changed)}): {', '.join(changed)}")
+            f"Binding to change ({len(changed)}): {', '.join(changed)}")
     commands = [
         (k, v.get("command", ""))
         for k, v in sorted(new.items())
         if isinstance(v, dict) and v.get("action") == "command" and v.get("command")
     ]
     if commands:
-        lines.append("Bu profildeki komutlar:")
+        lines.append("Commands in this profile:")
         lines.extend(f"• {k}: {cmd}" for k, cmd in commands)
     needs = bool(removed or added or changed or commands)
-    summary = "\n".join(lines) if lines else "Bağlama değişikliği yok."
+    summary = "\n".join(lines) if lines else "No binding changes."
     return needs, summary
 
 
 class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWindow):
     def __init__(self, application=None):
         kwargs = {
-            "title": "GestureFlow — Dokunmatik Yüzey Jestleri",
+            "title": "GestureFlow — Touchpad Gestures",
             "default_width": 760,
             "default_height": 720,
             "resizable": True,
@@ -176,9 +176,9 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         header = Adw.HeaderBar()
         nav_box, self._nav_buttons = segment_box(
             [
-                ("gestures", "Jestler"),
-                ("detection", "Algılama"),
-                ("service", "Servis"),
+                ("gestures", "Gestures"),
+                ("detection", "Detection"),
+                ("service", "Service"),
             ],
             self._on_nav_toggled,
         )
@@ -189,14 +189,14 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
         menu_button = Gtk.MenuButton()
         menu_button.set_icon_name("open-menu-symbolic")
-        menu_button.set_tooltip_text("Menü")
+        menu_button.set_tooltip_text("Menu")
         menu_button.set_popover(self._build_menu_popover())
         header.pack_end(menu_button)
         toolbar.add_top_bar(header)
 
         self.disabled_banner = Adw.Banner()
-        self.disabled_banner.set_title("Jestler kapalı")
-        self.disabled_banner.set_button_label("Aç")
+        self.disabled_banner.set_title("Gestures disabled")
+        self.disabled_banner.set_button_label("Enable")
         self.disabled_banner.set_revealed(False)
         self.disabled_banner.connect(
             "button-clicked", self._on_disabled_banner_clicked)
@@ -209,13 +209,13 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         toolbar.add_top_bar(self.health_banner)
 
         gestures_page = self.view_stack.add_titled(
-            self._build_matrix_page(), "gestures", "Jestler")
+            self._build_matrix_page(), "gestures", "Gestures")
         gestures_page.set_icon_name("input-touchpad-symbolic")
         detection_page = self.view_stack.add_titled(
-            self._build_settings_page(), "detection", "Algılama")
+            self._build_settings_page(), "detection", "Detection")
         detection_page.set_icon_name("preferences-system-symbolic")
         service_page = self.view_stack.add_titled(
-            self._build_service_page(), "service", "Servis")
+            self._build_service_page(), "service", "Service")
         service_page.set_icon_name("system-run-symbolic")
 
         self.view_stack.connect(
@@ -250,22 +250,22 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         box.set_margin_end(6)
 
         switch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        switch_label = Gtk.Label(label="Jestler açık", xalign=0)
+        switch_label = Gtk.Label(label="Gestures enabled", xalign=0)
         switch_label.set_hexpand(True)
         switch_row.append(switch_label)
         self.enabled_switch = Gtk.Switch()
         self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
         self.enabled_switch.set_valign(Gtk.Align.CENTER)
-        self.enabled_switch.set_tooltip_text("Jestleri aç veya kapat")
+        self.enabled_switch.set_tooltip_text("Enable or disable gestures")
         self.enabled_switch.connect("notify::active", self._on_enabled_toggled)
         switch_row.append(self.enabled_switch)
         box.append(switch_row)
         box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
         menu_items = (
-            ("Servisi Yeniden Yükle", "reload"),
-            ("Profili İçe Aktar…", "import-profile"),
-            ("Profili Dışa Aktar…", "export-profile"),
+            ("Reload Service", "reload"),
+            ("Import Profile…", "import-profile"),
+            ("Export Profile…", "export-profile"),
         )
         for label_text, action_name in menu_items:
             btn = Gtk.Button()
@@ -359,24 +359,24 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             return
         if not _user_in_input_group():
             self._show_banner(
-                "Touchpad erişimi için kullanıcınızı 'input' grubuna ekleyip "
-                "oturumu kapatıp açın",
-                "Komutu Kopyala",
+                "Add your user to the 'input' group for touchpad access, "
+                "then log out and back in",
+                "Copy Command",
                 "copy-input",
             )
             return
         if os.path.exists("/dev/uinput") and not os.access("/dev/uinput", os.W_OK):
             self._show_banner(
-                "/dev/uinput yazılabilir değil — sanal aygıt yönlendirmesi "
-                "için udev kuralı gerekli",
-                "Komutu Kopyala",
+                "/dev/uinput is not writable — a udev rule is required "
+                "for virtual device forwarding",
+                "Copy Command",
                 "copy-udev",
             )
             return
         if not daemon_ok:
             self._show_banner(
-                "GestureFlow servisi çalışmıyor",
-                "Servisi Başlat",
+                "GestureFlow service is not running",
+                "Start Service",
                 "start-service",
             )
             return
@@ -398,17 +398,17 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         if kind == "copy-input":
             user = os.environ.get("USER") or str(os.getuid())
             self.get_clipboard().set(f"sudo usermod -aG input {user}")
-            self._toast("Komut kopyalandı")
+            self._toast("Command copied")
         elif kind == "copy-udev":
             self.get_clipboard().set(
                 _udev_fix_command(_packaged_udev_rule()))
-            self._toast("Komut kopyalandı")
+            self._toast("Command copied")
         elif kind == "start-service":
             Gio.Subprocess.new(
                 ["systemctl", "--user", "enable", "--now", "gestureflow"],
                 Gio.SubprocessFlags.NONE,
             )
-            self._toast("Servis başlatılıyor…")
+            self._toast("Starting service…")
 
             def refresh_later():
                 if getattr(self, "_window_open", True):
@@ -421,10 +421,10 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         def on_reload(_action, _param):
             def finished(reloaded, reason):
                 if reloaded:
-                    self._toast("Servis yeniden yüklendi")
+                    self._toast("Service reloaded")
                 else:
                     self._toast(
-                        f"Servis yeniden yüklenemedi. Neden: {reason}")
+                        f"Could not reload service. Reason: {reason}")
 
             self._dbus_call_bool_async("Reload", finished)
 
@@ -443,12 +443,12 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
     def _save(self, on_reload=None):
         if self._config_recovery_pending:
             self._toast(
-                "Kaydetmeden önce yapılandırma kurtarmayı onaylayın")
+                "Confirm configuration recovery before saving")
             return False
         try:
             config_mod.save_config(self.cfg)
         except (config_mod.ConfigError, OSError) as exc:
-            self._toast(f"Kaydedilemedi: {exc}")
+            self._toast(f"Could not save: {exc}")
             return False
 
         self._dbus_call_bool_async(
@@ -457,11 +457,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _save_reload_finished(self, reloaded, reason):
         if reloaded:
-            self._toast("Değişiklikler kaydedildi ve servise gönderildi")
+            self._toast("Changes saved and sent to service")
         else:
             self._toast(
-                "Değişiklikler kaydedildi ancak servise gönderilemedi. "
-                f"Neden: {reason}")
+                "Changes saved but could not send to service. "
+                f"Reason: {reason}")
 
     # -- enabled switch ----------------------------------------------------
 
@@ -487,7 +487,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         if self._config_recovery_pending:
             self._sync_enabled_switch()
             self._toast(
-                "Kaydetmeden önce yapılandırma kurtarmayı onaylayın")
+                "Confirm configuration recovery before saving")
             return
         previous = bool(self.cfg.get("enabled", True))
         if enabled == previous:
@@ -499,7 +499,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         except (config_mod.ConfigError, OSError) as exc:
             self.cfg["enabled"] = previous
             self._sync_enabled_switch()
-            self._toast(f"Kaydedilemedi: {exc}")
+            self._toast(f"Could not save: {exc}")
             return
         self._update_disabled_banner()
 
@@ -508,11 +508,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             self._update_disabled_banner()
             if reloaded:
                 self._toast(
-                    "Jestler açıldı" if enabled else "Jestler kapatıldı")
+                    "Gestures enabled" if enabled else "Gestures disabled")
             else:
                 self._toast(
-                    "Ayar kaydedildi ancak servis yeniden yükleyemedi. "
-                    f"Neden: {reason}")
+                    "Setting saved but service could not reload. "
+                    f"Reason: {reason}")
 
         self._dbus_call_bool_async("Reload", reload_finished)
 
@@ -522,24 +522,24 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         if self._config_recovery_pending:
             self._sync_enabled_switch()
             self._toast(
-                "Kaydetmeden önce yapılandırma kurtarmayı onaylayın")
+                "Confirm configuration recovery before saving")
             return
         self._store_enabled_setting(bool(switch.get_active()))
 
     def _offer_config_recovery(self):
         dlg = Adw.AlertDialog(
-            heading="Yapılandırma dosyası geçersiz",
+            heading="Configuration file is invalid",
             body=(
                 f"{self._config_error}\n\n"
-                "GestureFlow dosyayı değiştirmedi. Dokunmadan bırakabilir "
-                "veya özgün dosyayı "
-                f"{config_mod.CONFIG_PATH}.bak olarak koruduktan sonra "
-                "varsayılanlarla değiştirebilirsiniz."
+                "GestureFlow did not modify the file. You can leave it "
+                "untouched or keep the original as "
+                f"{config_mod.CONFIG_PATH}.bak and then replace it "
+                "with defaults."
             ),
         )
-        dlg.add_response("keep", "Dosyayı Koru")
+        dlg.add_response("keep", "Keep File")
         dlg.add_response(
-            "replace", "Yedekle ve Varsayılanı Kullan")
+            "replace", "Back Up and Use Defaults")
         dlg.set_response_appearance(
             "replace", Adw.ResponseAppearance.DESTRUCTIVE)
         dlg.set_default_response("keep")
@@ -551,7 +551,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             try:
                 config_mod.save_config(self.cfg, backup_corrupt=True)
             except (config_mod.ConfigError, OSError) as exc:
-                self._toast(f"Yapılandırma kurtarılamadı: {exc}")
+                self._toast(f"Could not recover configuration: {exc}")
                 return
             self._config_recovery_pending = False
             self._config_error = None
@@ -559,12 +559,12 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             def reload_finished(reloaded, reason):
                 if reloaded:
                     self._toast(
-                        "Bozuk yapılandırma yedeklendi; varsayılanlar "
-                        "kaydedildi")
+                        "Corrupt configuration backed up; defaults "
+                        "saved")
                 else:
                     self._toast(
-                        "Varsayılanlar kaydedildi ancak servis yeniden "
-                        f"yükleyemedi. Neden: {reason}")
+                        "Defaults saved but service could not reload. "
+                        f"Reason: {reason}")
 
             self._dbus_call_bool_async("Reload", reload_finished)
 
@@ -579,10 +579,10 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _on_export(self):
         dlg = Gtk.FileChooserNative(
-            title="Profili dışa aktar",
+            title="Export profile",
             action=Gtk.FileChooserAction.SAVE,
-            accept_label="_Kaydet",
-            cancel_label="_İptal",
+            accept_label="_Save",
+            cancel_label="_Cancel",
         )
         dlg.set_transient_for(self)
         dlg.set_current_name("gestureflow-profile.json")
@@ -593,9 +593,9 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 path = gfile.get_path() if gfile else None
                 try:
                     config_mod.save_config(self.cfg, path)
-                    self._toast(f"Profil dışa aktarıldı: {path}")
+                    self._toast(f"Profile exported: {path}")
                 except Exception as exc:  # noqa: BLE001
-                    self._toast(f"Dışa aktarma başarısız: {exc}")
+                    self._toast(f"Export failed: {exc}")
             dialog.destroy()
             self._file_dialog = None
 
@@ -605,14 +605,14 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _on_import(self):
         dlg = Gtk.FileChooserNative(
-            title="Profili içe aktar",
+            title="Import profile",
             action=Gtk.FileChooserAction.OPEN,
-            accept_label="_Aç",
-            cancel_label="_İptal",
+            accept_label="_Open",
+            cancel_label="_Cancel",
         )
         dlg.set_transient_for(self)
         filt = Gtk.FileFilter()
-        filt.set_name("JSON profili")
+        filt.set_name("JSON profile")
         filt.add_mime_type("application/json")
         dlg.add_filter(filt)
 
@@ -625,8 +625,8 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                         raw = json.load(f)
                     if not isinstance(raw, dict):
                         self._toast(
-                            f"İçe aktarma başarısız: {path} bir JSON "
-                            "nesnesi değil")
+                            f"Import failed: {path} is not a JSON "
+                            "object")
                     else:
                         merged = config_mod.merge_config(raw)
                         merged["preset"] = self._match_preset(
@@ -637,7 +637,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                         else:
                             self._apply_imported_profile(merged, path)
                 except Exception as exc:  # noqa: BLE001
-                    self._toast(f"İçe aktarma başarısız: {exc}")
+                    self._toast(f"Import failed: {exc}")
             dialog.destroy()
             self._file_dialog = None
 
@@ -647,11 +647,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _confirm_import(self, merged, path, summary):
         dlg = Adw.AlertDialog(
-            heading="Profil içe aktarılsın mı?",
-            body=f"{summary}\n\nBu profil uygulansın mı?",
+            heading="Import profile?",
+            body=f"{summary}\n\nApply this profile?",
         )
-        dlg.add_response("cancel", "İptal")
-        dlg.add_response("import", "Profili İçe Aktar")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("import", "Import Profile")
         dlg.set_response_appearance(
             "import", Adw.ResponseAppearance.SUGGESTED)
         dlg.set_default_response("cancel")
@@ -681,11 +681,11 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         def reload_finished(reloaded, reason):
             if reloaded:
                 self._toast(
-                    f"Profil içe aktarıldı: {path} (servise gönderildi)")
+                    f"Profile imported: {path} (sent to service)")
             else:
                 self._toast(
-                    f"Profil içe aktarıldı: {path} (diske kaydedildi ancak "
-                    f"servis yeniden yükleyemedi. Neden: {reason})")
+                    f"Profile imported: {path} (saved to disk but "
+                    f"service could not reload. Reason: {reason})")
 
         saved = self._save(reload_finished)
         self._refresh_cells()
