@@ -200,6 +200,35 @@ impl Recognizer {
         self.cur_slot
     }
 
+    /// True while a touch is being tracked and has not been finalized yet.
+    pub fn has_candidate(&self) -> bool {
+        self.cand.is_some()
+    }
+
+    /// Finger count of the current touch if it can still end as a tap.
+    pub fn possible_tap(&self, now_ms: f64) -> Option<u32> {
+        self.cand
+            .as_ref()
+            .filter(|c| {
+                c.locked_kind.is_none()
+                    && now_ms - c.first_ts <= self.cfg.tap_max_ms
+                    && c.peak_dist <= self.cfg.tap_max_move_px
+            })
+            .map(|c| c.max_fingers)
+    }
+
+    /// Finger count and time of a corner tap waiting for its second tap.
+    pub fn pending_corner_tap(&self) -> Option<(u32, f64)> {
+        self.pending_corner.as_ref().map(|(_, f, ts)| (*f, *ts))
+    }
+
+    /// True if the kernel last reported this slot as a palm.
+    pub fn slot_is_palm(&self, slot: i32) -> bool {
+        self.slots
+            .get(&slot)
+            .is_some_and(|s| s.tool_type == TOOL_TYPE_PALM)
+    }
+
     /// Drop all in-flight tracking state (used after SYN_DROPPED so a
     /// partially lost frame cannot leak into the next gesture). Config
     /// and cumulative counters are preserved.

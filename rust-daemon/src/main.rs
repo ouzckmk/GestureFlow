@@ -11,6 +11,7 @@ use config::{load_config, parse_gesture_key, Binding, Config};
 use recognizer::{
     GestureEvent, Recognizer, SlotSnapshot, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE,
     ABS_MT_SLOT, ABS_MT_TOOL_TYPE, ABS_MT_TRACKING_ID, EV_ABS, EV_SYN, SYN_DROPPED, SYN_REPORT,
+    TOOL_TYPE_PALM,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,9 @@ const VIRTUAL_NAME: &str = "GestureFlow Virtual Touchpad";
 nix::ioctl_read_buf!(eviocgmtslots, b'E', 0x0a, i32);
 
 const EV_KEY: u16 = 1;
+const TOOL_TYPE_FINGER: i32 = 0;
+/// BTN_LEFT..=BTN_TASK
+const MOUSE_BUTTONS: std::ops::RangeInclusive<u16> = 0x110..=0x117;
 
 #[derive(Clone, Debug)]
 struct DeviceSnapshot {
@@ -164,6 +168,20 @@ fn resolve_binding(cfg: &Config, gev: &GestureEvent) -> Option<Binding> {
     None
 }
 
+fn is_bound(cfg: &Config, key: &str) -> bool {
+    cfg.enabled && cfg.bindings.get(key).is_some_and(|b| b.action != "none")
+}
+
+/// Whether a tap with this many fingers could trigger an action, either
+/// directly or as part of a corner double-tap.
+fn tap_may_be_claimed(cfg: &Config, fingers: u32) -> bool {
+    is_bound(cfg, &format!("tap_{fingers}"))
+        || cfg
+            .bindings
+            .keys()
+            .any(|k| k.starts_with("cornerdbl_") && is_bound(cfg, k))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum FrameMode {
     Forward,
@@ -295,7 +313,18 @@ impl LoopState {
     }
 }
 
-fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
+/// Destination of forwarded frames (the virtual touchpad; a recorder in tests).
+trait FrameSink {
+    fn emit_events(&mut self, events: &[evdev::InputEvent]);
+}
+
+impl FrameSink for evdev::uinput::VirtualDevice {
+    fn emit_events(&mut self, events: &[evdev::InputEvent]) {
+        let _ = self.emit(events);
+    }
+}
+
+fn write_frame<S: FrameSink>(virt: &mut S, frame: &[RawEv]) {
     let mut out: Vec<evdev::InputEvent> = Vec::with_capacity(frame.len() + 1);
     for e in frame {
         if e.t == EV_SYN {
@@ -308,7 +337,7 @@ fn write_frame(virt: &mut evdev::uinput::VirtualDevice, frame: &[RawEv]) {
         0,
         0,
     ));
-    let _ = virt.emit(&out);
+    virt.emit_events(&out);
 }
 
 fn virtual_release_events(physical_slot: i32) -> Vec<RawEv> {
@@ -354,12 +383,64 @@ fn virtual_release_events_with_keys(physical_slot: i32, supported_keys: &[u16]) 
     out
 }
 
-fn release_all_virtual(virt: &mut evdev::uinput::VirtualDevice, physical_slot: i32) {
+fn release_all_virtual<S: FrameSink>(virt: &mut S, physical_slot: i32) {
     write_frame(virt, &virtual_release_events(physical_slot));
 }
 
-fn release_all_virtual_with_keys(
-    virt: &mut evdev::uinput::VirtualDevice,
+/// Release the virtual contacts of a touch that GestureFlow consumed.
+/// Fingers rarely land in the same frame, so the first two are usually
+/// forwarded before the third one starts buffering. Lifting them normally
+/// could be read as a two-finger tap (right click); marking them as palms
+/// first is the MT protocol's way to cancel a contact.
+fn cancel_virtual_contacts<S: FrameSink>(virt: &mut S, recognizer: &Recognizer) {
+    let tool_types = |value: &dyn Fn(i32) -> i32| -> Vec<RawEv> {
+        (0..10)
+            .flat_map(|slot| [(ABS_MT_SLOT, slot), (ABS_MT_TOOL_TYPE, value(slot))])
+            .map(|(c, v)| RawEv {
+                t: EV_ABS,
+                c,
+                v,
+                ts: 0.0,
+            })
+            .collect()
+    };
+    write_frame(virt, &tool_types(&|_| TOOL_TYPE_PALM));
+    release_all_virtual(virt, recognizer.current_slot());
+    // The kernel only reports changes, so put back what the physical
+    // slots last reported or the next contact would stay a palm.
+    let mut restore = tool_types(&|slot| {
+        if recognizer.slot_is_palm(slot) {
+            TOOL_TYPE_PALM
+        } else {
+            TOOL_TYPE_FINGER
+        }
+    });
+    restore.push(RawEv {
+        t: EV_ABS,
+        c: ABS_MT_SLOT,
+        v: recognizer.current_slot(),
+        ts: 0.0,
+    });
+    write_frame(virt, &restore);
+}
+
+/// Pass on mouse button releases from a frame that is otherwise swallowed.
+/// The press may have been forwarded before the gesture started, which
+/// would leave the button held. Releases without a press are ignored by
+/// the kernel.
+fn forward_button_releases<S: FrameSink>(virt: &mut S, frame: &[RawEv]) {
+    let releases: Vec<RawEv> = frame
+        .iter()
+        .filter(|e| e.t == EV_KEY && e.v == 0 && MOUSE_BUTTONS.contains(&e.c))
+        .copied()
+        .collect();
+    if !releases.is_empty() {
+        write_frame(virt, &releases);
+    }
+}
+
+fn release_all_virtual_with_keys<S: FrameSink>(
+    virt: &mut S,
     physical_slot: i32,
     supported_keys: &[u16],
 ) {
@@ -674,11 +755,101 @@ impl<'a> LoopCtx<'a> {
         }
     }
 
-    fn process_frame(
+    fn set_mode(&self, st: &mut LoopState, mode: FrameMode) {
+        st.mode = mode;
+        *self.shared.frame_mode.lock().unwrap() = mode.as_str().to_string();
+    }
+
+    fn flush_buffer<S: FrameSink>(&self, st: &mut LoopState, virt: &mut S) {
+        for f in std::mem::take(&mut st.buffer) {
+            write_frame(virt, &f);
+        }
+        self.set_mode(st, FrameMode::Forward);
+    }
+
+    fn drop_buffer<S: FrameSink>(&self, st: &mut LoopState, virt: &mut S) {
+        for f in std::mem::take(&mut st.buffer) {
+            forward_button_releases(virt, &f);
+        }
+    }
+
+    /// Decide what happens to a buffered touch once all fingers are up and
+    /// the recognizer has finalized it: swallow it if it triggered (or, for
+    /// a corner tap, will trigger) an action, otherwise hand it to the desktop.
+    fn resolve_lifted_buffer<S: FrameSink>(
+        &self,
+        st: &mut LoopState,
+        recognizer: &Recognizer,
+        virt: &mut S,
+        triggered: bool,
+    ) {
+        if st.mode != FrameMode::Buffer
+            || recognizer.active_count() > 0
+            || recognizer.has_candidate()
+        {
+            return;
+        }
+        let corner_claimed = recognizer
+            .pending_corner_tap()
+            .is_some_and(|(fingers, ts)| {
+                ts >= st.buffer_since
+                    && is_bound(&self.shared.cfg.read().unwrap(), &format!("tap_{fingers}"))
+            });
+        if triggered || corner_claimed {
+            self.drop_buffer(st, virt);
+            cancel_virtual_contacts(virt, recognizer);
+            self.set_mode(st, FrameMode::Forward);
+        } else {
+            self.flush_buffer(st, virt);
+        }
+    }
+
+    /// Work that does not depend on new device events: finalize lifts into
+    /// silence, expire corner taps, and never stay in buffer/suppress with
+    /// no fingers down.
+    fn tick<S: FrameSink>(
         &self,
         st: &mut LoopState,
         recognizer: &mut Recognizer,
-        virt: &mut Option<evdev::uinput::VirtualDevice>,
+        virt: &mut Option<S>,
+        now_ms: f64,
+    ) {
+        let gevs = recognizer.poll(now_ms);
+        if let Some(v) = virt.as_mut() {
+            let triggered = {
+                let cfg = self.shared.cfg.read().unwrap();
+                gevs.iter()
+                    .any(|g| g.phase == "tap" && is_bound(&cfg, &g.key()))
+            };
+            self.resolve_lifted_buffer(st, recognizer, v, triggered);
+        }
+        for gev in &gevs {
+            self.handle(st, gev);
+        }
+        self.maybe_log_diag(recognizer, st);
+        if st.mode != FrameMode::Forward
+            && recognizer.active_count() == 0
+            && now_ms - recognizer.last_frame_ts > 100.0
+        {
+            if let Some(v) = virt.as_mut() {
+                if st.mode == FrameMode::Buffer {
+                    self.flush_buffer(st, v);
+                    release_all_virtual(v, recognizer.current_slot());
+                } else {
+                    cancel_virtual_contacts(v, recognizer);
+                }
+            }
+            st.buffer.clear();
+            self.set_mode(st, FrameMode::Forward);
+            log("frame-mode watchdog: released stuck buffer/suppress");
+        }
+    }
+
+    fn process_frame<S: FrameSink>(
+        &self,
+        st: &mut LoopState,
+        recognizer: &mut Recognizer,
+        virt: &mut Option<S>,
         frame: &[RawEv],
         ts_ms: f64,
     ) {
@@ -691,31 +862,27 @@ impl<'a> LoopCtx<'a> {
             .frames
             .store(recognizer.frames, Ordering::Relaxed);
 
-        if virt.is_none() {
+        let Some(v) = virt.as_mut() else {
             for g in &gevs {
                 self.handle(st, g);
             }
             return;
-        }
+        };
 
         let n = recognizer.active_count();
-        let (bound_any, flush_needed) = {
+        let (bound_any, flush_needed, hold_tap) = {
             let cfg = self.shared.cfg.read().unwrap();
-            let enabled = cfg.enabled;
-            let is_bound = |g: &GestureEvent| -> bool {
-                if !enabled {
-                    return false;
-                }
-                match resolve_binding(&cfg, g) {
-                    Some(b) => b.action != "none",
-                    None => false,
-                }
-            };
-            let bound = gevs
-                .iter()
-                .any(|g| is_bound(g) && (g.phase == "start" || g.phase == "tap"));
-            let _ = bound;
-            (bound, gevs.iter().any(|g| g.phase == "start"))
+            let bound = gevs.iter().any(|g| {
+                (g.phase == "start" || g.phase == "tap")
+                    && cfg.enabled
+                    && resolve_binding(&cfg, g).is_some_and(|b| b.action != "none")
+            });
+            // Taps are only recognized after the last finger is up, so keep
+            // a lifting touch buffered while it can still become one.
+            let hold = recognizer
+                .possible_tap(ts_ms)
+                .is_some_and(|fingers| tap_may_be_claimed(&cfg, fingers));
+            (bound, gevs.iter().any(|g| g.phase == "start"), hold)
         };
 
         match st.mode {
@@ -724,36 +891,27 @@ impl<'a> LoopCtx<'a> {
                     st.mode = FrameMode::Buffer;
                     st.buffer = vec![frame.to_vec()];
                     st.buffer_since = ts_ms;
-                } else if let Some(v) = virt.as_mut() {
+                } else {
                     write_frame(v, frame);
                 }
             }
             FrameMode::Buffer => {
                 st.buffer.push(frame.to_vec());
-                if bound_any {
-                    st.buffer.clear();
+                if n == 0 && !recognizer.has_candidate() {
+                    self.resolve_lifted_buffer(st, recognizer, v, bound_any);
+                } else if bound_any {
+                    self.drop_buffer(st, v);
                     st.mode = FrameMode::Suppress;
-                } else if flush_needed
-                    || n == 0
-                    || (n > 0 && n < 3)
-                    || ts_ms - st.buffer_since > 1500.0
-                {
-                    let buf = std::mem::take(&mut st.buffer);
-                    if let Some(v) = virt.as_mut() {
-                        for f in &buf {
-                            write_frame(v, f);
-                        }
-                    }
-                    st.mode = FrameMode::Forward;
+                } else if flush_needed || (n < 3 && !hold_tap) || ts_ms - st.buffer_since > 1500.0 {
+                    self.flush_buffer(st, v);
                 }
             }
             FrameMode::Suppress => {
+                forward_button_releases(v, frame);
                 if n == 0 {
                     st.mode = FrameMode::Forward;
                     st.buffer.clear();
-                    if let Some(v) = virt.as_mut() {
-                        release_all_virtual(v, recognizer.current_slot());
-                    }
+                    cancel_virtual_contacts(v, recognizer);
                 }
             }
         }
@@ -919,6 +1077,14 @@ fn create_virtual(dev: &evdev::Device) -> std::io::Result<evdev::uinput::Virtual
             );
             builder = builder.with_absolute_axis(&setup)?;
         }
+        // Needed by cancel_virtual_contacts; many touchpads lack it.
+        if !axes.contains(evdev::AbsoluteAxisType::ABS_MT_TOOL_TYPE) {
+            let info = evdev::AbsInfo::new(TOOL_TYPE_FINGER, 0, TOOL_TYPE_PALM, 0, 0, 0);
+            builder = builder.with_absolute_axis(&evdev::UinputAbsSetup::new(
+                evdev::AbsoluteAxisType::ABS_MT_TOOL_TYPE,
+                info,
+            ))?;
+        }
     }
     builder.build()
 }
@@ -1039,7 +1205,11 @@ fn device_loop(
                         }
                     }
                     if let Some(v) = virt.as_mut() {
-                        release_all_virtual(v, recognizer.current_slot());
+                        if st.mode == FrameMode::Suppress {
+                            cancel_virtual_contacts(v, &recognizer);
+                        } else {
+                            release_all_virtual(v, recognizer.current_slot());
+                        }
                     }
                     shared.executor.cancel_active_gesture();
                     if virt.is_some() {
@@ -1050,33 +1220,7 @@ fn device_loop(
             }
         }
 
-        // recognizer poll (finalize lifts into silence + corner expiry)
-        let now_ms = epoch_ms();
-        for gev in recognizer.poll(now_ms) {
-            ctx.handle(&mut st, &gev);
-        }
-        ctx.maybe_log_diag(&recognizer, &mut st);
-        // watchdog: never stay in buffer/suppress with no fingers down
-        if st.mode != FrameMode::Forward
-            && recognizer.active_count() == 0
-            && now_ms - recognizer.last_frame_ts > 100.0
-        {
-            if st.mode == FrameMode::Buffer {
-                let buf = std::mem::take(&mut st.buffer);
-                if let Some(v) = virt.as_mut() {
-                    for f in &buf {
-                        write_frame(v, f);
-                    }
-                }
-            }
-            st.mode = FrameMode::Forward;
-            st.buffer.clear();
-            if let Some(v) = virt.as_mut() {
-                release_all_virtual(v, recognizer.current_slot());
-            }
-            *shared.frame_mode.lock().unwrap() = "forward".to_string();
-            log("frame-mode watchdog: released stuck buffer/suppress");
-        }
+        ctx.tick(&mut st, &mut recognizer, &mut virt, epoch_ms());
 
         let ready = match nix::poll::poll(
             &mut pollfds,
@@ -2075,5 +2219,358 @@ mod gate_tests {
         let deferred_end = end_rx.try_recv().unwrap();
         assert_eq!(deferred_end.1.phase, "end");
         end_pending.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod frame_gate_tests {
+    use super::*;
+
+    const BTN_LEFT: u16 = 0x110;
+    type Ev = (u16, u16, i32);
+
+    /// Records what the desktop would see, applying the kernel's
+    /// "only report changes" filtering for contacts, tool types and keys.
+    #[derive(Default)]
+    struct Desktop {
+        slot: i32,
+        contacts: HashMap<i32, i32>,
+        palms: HashMap<i32, bool>,
+        keys: HashMap<u16, i32>,
+        max_contacts: usize,
+        presses: usize,
+        /// Contacts lifted without being cancelled as a palm first.
+        plain_lifts: usize,
+    }
+
+    impl FrameSink for Desktop {
+        fn emit_events(&mut self, events: &[evdev::InputEvent]) {
+            for e in events {
+                match (e.event_type().0, e.code(), e.value()) {
+                    (EV_ABS, ABS_MT_SLOT, v) => self.slot = v,
+                    (EV_ABS, ABS_MT_TOOL_TYPE, v) => {
+                        self.palms.insert(self.slot, v == TOOL_TYPE_PALM);
+                    }
+                    (EV_ABS, ABS_MT_TRACKING_ID, -1) => {
+                        if self.contacts.remove(&self.slot).is_some()
+                            && !self.palms.get(&self.slot).unwrap_or(&false)
+                        {
+                            self.plain_lifts += 1;
+                        }
+                    }
+                    (EV_ABS, ABS_MT_TRACKING_ID, id) => {
+                        self.contacts.insert(self.slot, id);
+                    }
+                    (EV_KEY, code, v) => {
+                        if v == 1 && MOUSE_BUTTONS.contains(&code) {
+                            self.presses += 1;
+                        }
+                        self.keys.insert(code, v);
+                    }
+                    _ => {}
+                }
+            }
+            self.max_contacts = self.max_contacts.max(self.contacts.len());
+        }
+    }
+
+    impl Desktop {
+        fn assert_idle(&self) {
+            assert!(self.contacts.is_empty(), "contacts left down");
+            assert!(self.palms.values().all(|p| !p), "slot left as palm");
+            assert!(self.keys.values().all(|v| *v == 0), "key left pressed");
+        }
+    }
+
+    struct Rig {
+        shared: Arc<Shared>,
+        actions: ActionQueue,
+        cmd_rx: tokio::sync::mpsc::Receiver<ActionCommand>,
+        sig_tx: tokio::sync::mpsc::Sender<String>,
+        recognizer: Recognizer,
+        st: LoopState,
+        desktop: Option<Desktop>,
+    }
+
+    impl Rig {
+        async fn new(edit: impl FnOnce(&mut Config)) -> Self {
+            let mut cfg = Config::default();
+            edit(&mut cfg);
+            let recognizer = Recognizer::new(cfg.recognizer);
+            let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(64);
+            Rig {
+                shared: Arc::new(Shared {
+                    cfg: RwLock::new(cfg),
+                    config_path: PathBuf::from("config.json"),
+                    device_path: Mutex::new(None),
+                    device_name: Mutex::new(None),
+                    started: Instant::now(),
+                    recognized: AtomicU64::new(0),
+                    frames: AtomicU64::new(0),
+                    io_calls: AtomicU64::new(0),
+                    busy: AtomicBool::new(false),
+                    frame_mode: Mutex::new("forward".into()),
+                    reload_requested: AtomicBool::new(false),
+                    physical_active: AtomicBool::new(false),
+                    last_gesture: Mutex::new(None),
+                    executor: Executor::new(None).await,
+                    conn: None,
+                }),
+                actions: ActionQueue {
+                    cmd_tx,
+                    repeat_tx: tokio::sync::watch::channel(None).0,
+                    end_tx: tokio::sync::mpsc::channel(1).0,
+                    end_pending: Arc::new(AtomicBool::new(false)),
+                },
+                cmd_rx,
+                sig_tx: tokio::sync::mpsc::channel(64).0,
+                recognizer,
+                st: LoopState::new(),
+                desktop: Some(Desktop::default()),
+            }
+        }
+
+        fn frame(&mut self, ts: f64, events: &[Ev]) {
+            let mut frame: Vec<RawEv> = events
+                .iter()
+                .map(|&(t, c, v)| RawEv { t, c, v, ts })
+                .collect();
+            frame.push(RawEv {
+                t: EV_SYN,
+                c: SYN_REPORT,
+                v: 0,
+                ts,
+            });
+            let ctx = LoopCtx {
+                shared: &self.shared,
+                actions: &self.actions,
+                sig_tx: &self.sig_tx,
+            };
+            ctx.process_frame(
+                &mut self.st,
+                &mut self.recognizer,
+                &mut self.desktop,
+                &frame,
+                ts,
+            );
+        }
+
+        fn tick(&mut self, now: f64) {
+            let ctx = LoopCtx {
+                shared: &self.shared,
+                actions: &self.actions,
+                sig_tx: &self.sig_tx,
+            };
+            ctx.tick(&mut self.st, &mut self.recognizer, &mut self.desktop, now);
+        }
+
+        fn fired(&mut self) -> Vec<String> {
+            let mut out = Vec::new();
+            while let Ok((_, ev, _)) = self.cmd_rx.try_recv() {
+                out.push(format!("{}|{}", ev.key(), ev.phase));
+            }
+            out
+        }
+
+        fn desktop(&self) -> &Desktop {
+            self.desktop.as_ref().unwrap()
+        }
+    }
+
+    fn at(slot: i32, x: i32, y: i32) -> Vec<Ev> {
+        vec![
+            (EV_ABS, ABS_MT_SLOT, slot),
+            (EV_ABS, ABS_MT_POSITION_X, x),
+            (EV_ABS, ABS_MT_POSITION_Y, y),
+        ]
+    }
+
+    fn down(slots: std::ops::Range<i32>, x: i32, y: i32) -> Vec<Ev> {
+        slots
+            .flat_map(|s| {
+                let mut evs = at(s, x + s * 200, y);
+                evs.insert(1, (EV_ABS, ABS_MT_TRACKING_ID, 100 + s));
+                evs
+            })
+            .collect()
+    }
+
+    fn up(slots: std::ops::Range<i32>) -> Vec<Ev> {
+        slots
+            .flat_map(|s| [(EV_ABS, ABS_MT_SLOT, s), (EV_ABS, ABS_MT_TRACKING_ID, -1)])
+            .collect()
+    }
+
+    fn unbind(cfg: &mut Config, key: &str) {
+        cfg.bindings.remove(key);
+    }
+
+    #[tokio::test]
+    async fn bound_tap_is_not_forwarded() {
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1080.0, &up(0..3));
+        rig.tick(1110.0);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert_eq!(rig.desktop().max_contacts, 0);
+        assert!(rig.st.mode == FrameMode::Forward);
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn bound_tap_finalized_by_second_empty_frame_is_not_forwarded() {
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1080.0, &up(0..3));
+        rig.frame(1087.0, &[]);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert_eq!(rig.desktop().max_contacts, 0);
+        assert!(rig.st.mode == FrameMode::Forward);
+    }
+
+    #[tokio::test]
+    async fn staggered_bound_tap_cancels_already_forwarded_fingers() {
+        let mut rig = Rig::new(|_| {}).await;
+        for s in 0..3 {
+            rig.frame(1000.0 + s as f64 * 10.0, &down(s..s + 1, 1500, 1200));
+        }
+        for s in 0..3 {
+            rig.frame(1080.0 + s as f64 * 10.0, &up(s..s + 1));
+        }
+        rig.tick(1130.0);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert_eq!(rig.desktop().max_contacts, 2);
+        assert_eq!(rig.desktop().plain_lifts, 0, "would be a 2-finger tap");
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn unbound_tap_still_reaches_the_desktop() {
+        let mut rig = Rig::new(|cfg| unbind(cfg, "tap_3")).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1080.0, &up(0..3));
+        rig.tick(1110.0);
+        assert!(rig.fired().is_empty());
+        assert_eq!(rig.desktop().max_contacts, 3);
+        assert_eq!(rig.desktop().plain_lifts, 3);
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn disabled_gestures_forward_taps() {
+        let mut rig = Rig::new(|cfg| cfg.enabled = false).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1080.0, &up(0..3));
+        rig.tick(1110.0);
+        assert_eq!(rig.desktop().plain_lifts, 3);
+    }
+
+    #[tokio::test]
+    async fn too_long_touch_is_forwarded() {
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1600.0, &up(0..3));
+        rig.tick(1630.0);
+        assert!(rig.fired().is_empty());
+        assert_eq!(rig.desktop().plain_lifts, 3);
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn lifting_to_two_fingers_resumes_forwarding_after_tap_window() {
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..3, 1500, 1200));
+        rig.frame(1100.0, &up(2..3));
+        assert_eq!(rig.desktop().contacts.len(), 0);
+        rig.frame(1330.0, &at(0, 1501, 1201));
+        assert_eq!(rig.desktop().contacts.len(), 2);
+        assert!(rig.st.mode == FrameMode::Forward);
+    }
+
+    #[tokio::test]
+    async fn corner_taps_are_consumed_once() {
+        // Both taps of a double-tap, and the single-tap fallback.
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..3, 50, 100));
+        rig.frame(1060.0, &up(0..3));
+        rig.tick(1090.0);
+        assert!(rig.fired().is_empty());
+        rig.frame(1200.0, &down(0..3, 50, 100));
+        rig.frame(1260.0, &up(0..3));
+        rig.tick(1290.0);
+        assert_eq!(rig.fired(), ["cornerdbl_top_left|tap"]);
+
+        rig.frame(3000.0, &down(0..3, 50, 100));
+        rig.frame(3060.0, &up(0..3));
+        rig.tick(3090.0);
+        rig.tick(3500.0);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert_eq!(rig.desktop().max_contacts, 0);
+        rig.desktop().assert_idle();
+    }
+
+    fn swipe_right(rig: &mut Rig, from: f64) {
+        for i in 1..8 {
+            let evs: Vec<Ev> = (0..4)
+                .flat_map(|s| at(s, 1000 + s * 200 + i * 40, 1200))
+                .collect();
+            rig.frame(from + i as f64 * 10.0, &evs);
+        }
+    }
+
+    #[tokio::test]
+    async fn button_released_during_swipe_is_released_on_desktop() {
+        let mut rig = Rig::new(|_| {}).await;
+        let mut first = down(0..1, 1000, 1200);
+        first.push((EV_KEY, BTN_LEFT, 1));
+        rig.frame(1000.0, &first);
+        rig.frame(1020.0, &down(1..4, 1000, 1200));
+        swipe_right(&mut rig, 1020.0);
+        assert!(rig.st.mode == FrameMode::Suppress);
+        assert_eq!(rig.desktop().keys[&BTN_LEFT], 1, "still held physically");
+        rig.frame(1100.0, &[(EV_KEY, BTN_LEFT, 0)]);
+        assert_eq!(rig.desktop().keys[&BTN_LEFT], 0);
+        rig.frame(1110.0, &up(0..4));
+        assert_eq!(rig.desktop().plain_lifts, 0);
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn button_released_while_buffering_is_released_on_desktop() {
+        let mut rig = Rig::new(|_| {}).await;
+        let mut first = down(0..1, 1000, 1200);
+        first.push((EV_KEY, BTN_LEFT, 1));
+        rig.frame(1000.0, &first);
+        rig.frame(1020.0, &down(1..4, 1000, 1200));
+        rig.frame(1025.0, &[(EV_KEY, BTN_LEFT, 0)]);
+        swipe_right(&mut rig, 1030.0);
+        assert!(rig.st.mode == FrameMode::Suppress);
+        assert_eq!(rig.desktop().keys[&BTN_LEFT], 0);
+    }
+
+    #[tokio::test]
+    async fn click_inside_consumed_gesture_is_not_forwarded() {
+        let mut rig = Rig::new(|_| {}).await;
+        rig.frame(1000.0, &down(0..4, 1000, 1200));
+        swipe_right(&mut rig, 1000.0);
+        rig.frame(1080.0, &[(EV_KEY, BTN_LEFT, 1)]);
+        rig.frame(1090.0, &[(EV_KEY, BTN_LEFT, 0)]);
+        rig.frame(1100.0, &up(0..4));
+        assert_eq!(rig.desktop().presses, 0);
+        rig.desktop().assert_idle();
+    }
+
+    #[tokio::test]
+    async fn hardware_palm_state_survives_cancellation() {
+        let mut rig = Rig::new(|_| {}).await;
+        let mut palm = down(4..5, 1000, 1200);
+        palm.push((EV_ABS, ABS_MT_TOOL_TYPE, TOOL_TYPE_PALM));
+        rig.frame(1000.0, &palm);
+        rig.frame(1010.0, &down(0..3, 1500, 1200));
+        rig.frame(1080.0, &up(0..5));
+        rig.tick(1110.0);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert!(rig.desktop().palms[&4]);
+        assert!(!rig.desktop().palms[&0]);
     }
 }
