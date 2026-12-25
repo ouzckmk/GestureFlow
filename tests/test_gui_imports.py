@@ -39,11 +39,11 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
 
     def test_shortcut_editor_documents_keyboard_layout_mapping(self):
         editor = self._read("gestureflow/gui/editor.py")
-        readme = self._read("README.md")
+        guide = self._read("docs/GUIDE.md")
 
         self.assertIn("US QWERTY evdev positions", editor)
-        self.assertIn("US QWERTY physical", readme)
-        self.assertIn("active XKB keyboard layout", readme)
+        self.assertIn("US QWERTY physical", guide)
+        self.assertIn("active XKB keyboard layout", guide)
 
     def test_dbus_and_service_diagnostics_are_dispatched_off_gui_thread(self):
         common = self._read("gestureflow/gui/common.py")
@@ -64,10 +64,10 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         for source in (gestures, settings, editor):
             self.assertNotIn("_service_reason()", source)
 
-    def test_readme_test_command_includes_systemd_unit_regressions(self):
-        readme = self._read("README.md")
+    def test_guide_test_command_includes_systemd_unit_regressions(self):
+        guide = self._read("docs/GUIDE.md")
 
-        self.assertIn("tests.test_config_models tests.test_gui_imports tests.test_systemd_units", readme)
+        self.assertIn("tests.test_config_models tests.test_gui_imports tests.test_systemd_units", guide)
 
     def test_theme_aware_css_only_uses_libadwaita_named_colors(self):
         import re

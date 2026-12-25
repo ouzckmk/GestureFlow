@@ -48,7 +48,7 @@ Most wanted: **GNOME**, **KDE Plasma**, and any **non-ELAN touchpad**
 
 - [ ] Gestures still work after suspend and resume.
 - [ ] Gestures still work after logging out and in again.
-- [ ] After [uninstalling](../README.md#uninstall), the touchpad works
+- [ ] After [uninstalling](GUIDE.md#uninstall), the touchpad works
       normally.
 
 ## Report the result
