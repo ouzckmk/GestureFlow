@@ -1,6 +1,6 @@
 # Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
 pkgname=gestureflow
-pkgver=1.4.3
+pkgver=1.5.0
 pkgrel=1
 pkgdesc="Simple touchpad gestures for Linux — volume, brightness, windows and more"
 arch=('x86_64')
@@ -11,7 +11,7 @@ optdepends=('brightnessctl: fallback brightness control outside COSMIC')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v$pkgver.tar.gz")
 # Update together with pkgver, after the release tag exists.
-sha256sums=('f6260d6d6cbf439ceb9a4293cfad31bf5df26da855b93b8f4bb60d96edf7bcb0')
+sha256sums=('513b32a5b975b8850a836cf8d3dee5f7f8de75b04d8c5cca177aa9d97bc76b8b')
 install=gestureflow.install
 
 build() {
