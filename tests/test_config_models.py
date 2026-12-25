@@ -1,4 +1,5 @@
 """Focused tests for the Python config/models used by the GTK GUI."""
+import json
 import os
 import sys
 import tempfile
@@ -15,8 +16,21 @@ from gestureflow.models import (
     split_shortcut,
 )
 
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+
 
 class ConfigTest(unittest.TestCase):
+    def test_desktop_preset_defaults_to_auto_and_keeps_explicit_choice(self):
+        with open(os.path.join(ROOT, "config", "default.json"),
+                  encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["desktop_preset"], "auto")
+        self.assertEqual(config_mod.merge_config({})["desktop_preset"], "auto")
+        for name in ("auto", "cosmic", "gnome", "kde"):
+            cfg = config_mod.merge_config({"desktop_preset": name})
+            self.assertEqual(cfg["desktop_preset"], name)
+        cfg = config_mod.merge_config({"desktop_preset": "bogus"})
+        self.assertEqual(cfg["desktop_preset"], "auto")
+
     def test_default_config_returns_independent_copies(self):
         cfg = config_mod.default_config()
         cfg["recognizer"]["swipe_start_px"] = 123

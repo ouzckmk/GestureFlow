@@ -21,7 +21,7 @@ from .common import (
 )
 from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
-from .tabs_settings import SettingsMixin
+from .tabs_settings import DESKTOP_VALUES, SettingsMixin
 
 LIVE_POLL_MS = 400
 NARROW_WIDTH = 640
@@ -669,8 +669,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self.cfg = merged
         self._refresh_presets()
         if hasattr(self, "_desktop_combo"):
-            values = ["cosmic", "gnome", "kde"]
-            idx = values.index(self.cfg.get("desktop_preset", "cosmic"))
+            idx = DESKTOP_VALUES.index(self.cfg.get("desktop_preset", "auto"))
             self._desktop_refreshing = True
             try:
                 self._desktop_combo.set_selected(idx)

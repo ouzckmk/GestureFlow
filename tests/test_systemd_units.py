@@ -67,6 +67,18 @@ class SystemdUnitTest(unittest.TestCase):
             r'ExecStart=\"$BIN_DIR/gestureflow-daemon\"', installer)
         self.assertNotIn("REENABLE_LEGACY", installer)
 
+    def test_source_uninstaller_removes_files_the_installer_writes_to_etc(self):
+        installer = self._read("install.sh")
+        uninstaller = self._read("uninstall.sh")
+        checked = subprocess.run(
+            ["sh", "-n", os.path.join(ROOT, "uninstall.sh")],
+            check=False, capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        written = re.findall(r'_DST="(/etc/[^"]+)"', installer)
+        self.assertEqual(len(written), 2)
+        for path in written:
+            self.assertIn(path, uninstaller)
+
     def test_packages_install_udev_rule_and_uinput_autoload(self):
         build_script = self._read("scripts/build-deb.sh")
         nfpm = self._read("packaging/nfpm.yaml")

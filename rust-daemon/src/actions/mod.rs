@@ -28,7 +28,10 @@ pub struct Executor {
     vol_q: Arc<LatestQueue<i64>>,
     bri_q: Arc<LatestQueue<f64>>,
     bri_max: Mutex<Option<i32>>,
+    /// Configured preset: "auto", "cosmic", "gnome" or "kde".
     desktop: Mutex<String>,
+    /// Desktop found at runtime, used while the preset is "auto".
+    detected_desktop: Mutex<Option<String>>,
     inertia: Mutex<Option<tokio::task::AbortHandle>>,
     pub dispatched: AtomicU64,
     pub errors: AtomicU64,
@@ -55,7 +58,8 @@ impl Executor {
             vol_q,
             bri_q,
             bri_max: Mutex::new(None),
-            desktop: Mutex::new("cosmic".into()),
+            desktop: Mutex::new("auto".into()),
+            detected_desktop: Mutex::new(None),
             inertia: Mutex::new(None),
             dispatched: AtomicU64::new(0),
             errors: AtomicU64::new(0),
@@ -152,13 +156,14 @@ impl Executor {
         result
     }
     fn desktop_combo(&self, action: &str) -> Vec<Key> {
-        let d = self.desktop.lock().unwrap().clone();
+        let d = self.effective_desktop();
         match (d.as_str(), action) {
             (_, "window_close") => vec![Key::KEY_LEFTALT, Key::KEY_F4],
             ("gnome", "window_maximize") => vec![Key::KEY_LEFTMETA, Key::KEY_UP],
             ("kde", "window_maximize") => vec![Key::KEY_LEFTMETA, Key::KEY_PAGEUP],
             (_, "window_maximize") => vec![Key::KEY_LEFTMETA, Key::KEY_M],
             ("cosmic", "window_minimize") => vec![Key::KEY_LEFTMETA, Key::KEY_LEFTCTRL, Key::KEY_M],
+            ("kde", "window_minimize") => vec![Key::KEY_LEFTMETA, Key::KEY_PAGEDOWN],
             (_, "window_minimize") => vec![Key::KEY_LEFTMETA, Key::KEY_H],
             ("gnome", "workspace_next") => {
                 vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTALT, Key::KEY_RIGHT]
@@ -167,7 +172,6 @@ impl Executor {
             ("gnome", "workspace_prev") => vec![Key::KEY_LEFTCTRL, Key::KEY_LEFTALT, Key::KEY_LEFT],
             (_, "workspace_prev") => vec![Key::KEY_LEFTMETA, Key::KEY_LEFTCTRL, Key::KEY_LEFT],
             ("gnome", "workspace_overview") => vec![Key::KEY_LEFTMETA],
-            ("kde", "workspace_overview") => vec![Key::KEY_LEFTMETA, Key::KEY_S],
             (_, "workspace_overview") => vec![Key::KEY_LEFTMETA, Key::KEY_W],
             _ => vec![],
         }
@@ -175,9 +179,21 @@ impl Executor {
     pub fn set_desktop(&self, d: String) {
         *self.desktop.lock().unwrap() = d;
     }
-    #[cfg(test)]
-    pub(super) fn desktop_preset(&self) -> String {
-        self.desktop.lock().unwrap().clone()
+    pub fn set_detected_desktop(&self, d: Option<String>) {
+        *self.detected_desktop.lock().unwrap() = d;
+    }
+    /// The desktop whose shortcuts are sent: an explicit preset wins, then
+    /// the detected desktop, then COSMIC.
+    pub fn effective_desktop(&self) -> String {
+        let preset = self.desktop.lock().unwrap().clone();
+        if preset != "auto" {
+            return preset;
+        }
+        self.detected_desktop
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| "cosmic".into())
     }
     async fn run(
         self: &Arc<Self>,
@@ -261,14 +277,13 @@ impl Executor {
             "workspace_goto" => {
                 if event.phase != "end" {
                     let n = binding.workspace.unwrap_or(1).clamp(1, 9) as u16;
-                    // KEY_1 = 2, KEY_2 = 3, ... KEY_9 = 10
-                    let code = n + 1;
-                    self.emit_keys(&[
-                        (Key::KEY_LEFTMETA, 1),
-                        (Key(code), 1),
-                        (Key(code), 0),
-                        (Key::KEY_LEFTMETA, 0),
-                    ]);
+                    let combo = if self.effective_desktop() == "kde" {
+                        // Plasma: Ctrl+F1..F4 (Meta+N starts taskbar entries)
+                        [Key::KEY_LEFTCTRL, Key(Key::KEY_F1.code() + n - 1)]
+                    } else {
+                        [Key::KEY_LEFTMETA, Key(Key::KEY_1.code() + n - 1)]
+                    };
+                    self.combo_tap(&combo);
                 }
                 Ok(true)
             }
@@ -427,6 +442,38 @@ mod tests {
             .iter()
             .filter(|(k, v)| *k == key && *v == val)
             .count()
+    }
+
+    #[tokio::test]
+    async fn auto_preset_follows_detected_desktop() {
+        let (ex, _) = fake_executor().await;
+        let minimize = || ex.desktop_combo("window_minimize");
+        assert_eq!(ex.effective_desktop(), "cosmic");
+        ex.set_detected_desktop(Some("gnome".into()));
+        assert_eq!(minimize(), vec![Key::KEY_LEFTMETA, Key::KEY_H]);
+        ex.set_detected_desktop(Some("kde".into()));
+        assert_eq!(minimize(), vec![Key::KEY_LEFTMETA, Key::KEY_PAGEDOWN]);
+        // An explicit choice is never overridden by detection.
+        ex.set_desktop("gnome".into());
+        assert_eq!(ex.effective_desktop(), "gnome");
+    }
+
+    #[tokio::test]
+    async fn kde_uses_plasma_default_shortcuts() {
+        let (ex, sink) = fake_executor().await;
+        ex.set_desktop("kde".into());
+        assert_eq!(
+            ex.desktop_combo("workspace_overview"),
+            vec![Key::KEY_LEFTMETA, Key::KEY_W]
+        );
+        let goto = binding(serde_json::json!({"action": "workspace_goto", "workspace": 2}));
+        assert!(
+            ex.dispatch(&goto, &ev("tap", 3, "", "tap", 0.0, 16.0))
+                .await
+        );
+        assert_eq!(count(&sink, Key::KEY_F2, 1), 1);
+        assert_eq!(count(&sink, Key::KEY_LEFTCTRL, 0), 1);
+        assert_eq!(count(&sink, Key::KEY_LEFTMETA, 1), 0);
     }
 
     #[tokio::test]

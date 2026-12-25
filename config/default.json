@@ -1,7 +1,7 @@
 {
   "version": 1,
   "enabled": true,
-  "desktop_preset": "cosmic",
+  "desktop_preset": "auto",
   "preset": "normal",
   "device": {
     "match_name": "",

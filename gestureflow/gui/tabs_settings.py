@@ -4,8 +4,8 @@ from gi.repository import Adw, Gtk
 
 from .common import PRESETS, combo_row
 
-DESKTOP_VALUES = ["cosmic", "gnome", "kde"]
-DESKTOP_LABELS = ["COSMIC", "GNOME", "KDE Plasma"]
+DESKTOP_VALUES = ["auto", "cosmic", "gnome", "kde"]
+DESKTOP_LABELS = ["Automatic", "COSMIC", "GNOME", "KDE Plasma"]
 ADVANCED_FIELDS = (
     ("swipe_start_px", "Swipe start threshold", "px"),
     ("swipe_step_px", "Swipe step", "px"),
@@ -83,14 +83,15 @@ class SettingsMixin:
         page.add(speed_group)
 
         desk_group = Adw.PreferencesGroup(title="Desktop Environment")
-        current = self.cfg.get("desktop_preset", "cosmic")
+        current = self.cfg.get("desktop_preset", "auto")
         self._desktop_combo = combo_row(
             "Desktop Environment",
             DESKTOP_LABELS,
             DESKTOP_VALUES.index(current) if current in DESKTOP_VALUES else 0,
             subtitle="Window / workspace shortcut combinations",
             tooltip_text=(
-                "Adjusts window/workspace shortcuts for your desktop: "
+                "Automatic uses the desktop you are logged in to. "
+                "Adjusts window/workspace shortcuts: "
                 "maximize (COSMIC Super+M, GNOME Super+Up, KDE Super+PageUp), "
                 "minimize and workspace switching keys."))
         self._desktop_combo.connect(
@@ -181,10 +182,10 @@ class SettingsMixin:
         if idx == 4294967295 or idx >= len(DESKTOP_VALUES):
             return
         name = DESKTOP_VALUES[idx]
-        if name == self.cfg.get("desktop_preset", "cosmic"):
+        if name == self.cfg.get("desktop_preset", "auto"):
             return
         self.cfg["desktop_preset"] = name
-        labels = {"cosmic": "COSMIC", "gnome": "GNOME", "kde": "KDE Plasma"}
+        labels = dict(zip(DESKTOP_VALUES, DESKTOP_LABELS))
 
         def reload_finished(reloaded, reason):
             if reloaded:

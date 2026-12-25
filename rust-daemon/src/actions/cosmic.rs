@@ -6,9 +6,9 @@ use super::Executor;
 use std::future::Future;
 use std::time::Duration;
 
-pub(super) const EXTERNAL_IO_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const EXTERNAL_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(super) async fn with_external_timeout<F: Future>(
+pub(crate) async fn with_external_timeout<F: Future>(
     duration: Duration,
     future: F,
 ) -> Option<F::Output> {

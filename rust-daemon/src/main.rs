@@ -4,6 +4,7 @@
 
 mod actions;
 mod config;
+mod desktop;
 mod recognizer;
 
 use actions::Executor;
@@ -90,6 +91,7 @@ impl Shared {
             "io_calls": self.io_calls.load(Ordering::Relaxed),
             "frame_mode": self.frame_mode.lock().unwrap().clone(),
             "debug_tap": cfg.debug_tap,
+            "desktop": self.executor.effective_desktop(),
             "last_gesture": self.last_gesture.lock().unwrap().clone(),
         })
         .to_string()
@@ -1514,6 +1516,36 @@ mod session_env_tests {
     }
 }
 
+/// Record the running desktop for the "auto" preset. The shell may claim its
+/// bus name after this service starts, so keep looking for a short while.
+fn detect_desktop(executor: &Arc<Executor>, conn: Option<zbus::Connection>) {
+    let xdg = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !xdg.is_empty() {
+        let found = desktop::preset_from_xdg(&xdg);
+        log(&format!(
+            "desktop: {} (XDG_CURRENT_DESKTOP={xdg})",
+            found.unwrap_or("not recognized, using COSMIC shortcuts")
+        ));
+        executor.set_detected_desktop(found.map(Into::into));
+        return;
+    }
+    let Some(conn) = conn else {
+        return;
+    };
+    let executor = executor.clone();
+    tokio::spawn(async move {
+        for _ in 0..15 {
+            if let Some(found) = desktop::preset_from_bus(&conn).await {
+                log(&format!("desktop: {found} (session bus)"));
+                executor.set_detected_desktop(Some(found.into()));
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        log("desktop: not detected, using COSMIC shortcuts");
+    });
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
     let mut config_path = config::default_config_path();
@@ -1562,6 +1594,7 @@ async fn main() {
     let conn = zbus::Connection::session().await.ok();
     let executor = Executor::new(conn.clone()).await;
     executor.set_desktop(initial_cfg.desktop_preset.clone());
+    detect_desktop(&executor, conn.clone());
     let shared = Arc::new(Shared {
         cfg: RwLock::new(initial_cfg.clone()),
         config_path: config_path.clone(),
@@ -2010,7 +2043,7 @@ mod status_tests {
 
         assert!(reload_without_device(&shared));
         assert_eq!(shared.cfg.read().unwrap().desktop_preset, "gnome");
-        assert_eq!(shared.executor.desktop_preset(), "gnome");
+        assert_eq!(shared.executor.effective_desktop(), "gnome");
         let _ = std::fs::remove_file(config_path);
     }
 

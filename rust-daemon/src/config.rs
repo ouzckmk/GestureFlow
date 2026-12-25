@@ -206,7 +206,7 @@ impl Default for Config {
         add("cornerdbl_bottom_left", b("window_minimize", false));
         Config {
             enabled: true,
-            desktop_preset: "cosmic".into(),
+            desktop_preset: "auto".into(),
             debug_tap: false,
             preset: "normal".into(),
             device: DeviceCfg::default(),
@@ -321,7 +321,7 @@ pub fn merge_config(raw: &serde_json::Value) -> Config {
         cfg.debug_tap = v;
     }
     if let Some(p) = obj.get("desktop_preset").and_then(|x| x.as_str()) {
-        if ["cosmic", "gnome", "kde"].contains(&p) {
+        if ["auto", "cosmic", "gnome", "kde"].contains(&p) {
             cfg.desktop_preset = p.into();
         }
     }

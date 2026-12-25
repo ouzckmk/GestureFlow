@@ -77,7 +77,7 @@ def default_config():
     return {
         "version": 1,
         "enabled": True,
-        "desktop_preset": "cosmic",
+        "desktop_preset": "auto",
         "preset": "normal",
         "device": {"match_name": "", "path": None, "grab": True, "virtual_forward": True},
         "recognizer": dict(DEFAULT_RECOGNIZER),
@@ -93,7 +93,7 @@ def merge_config(raw):
         cfg["enabled"] = raw["enabled"]
     if isinstance(raw.get("debug_tap"), bool):
         cfg["debug_tap"] = raw["debug_tap"]
-    if raw.get("desktop_preset") in ("cosmic", "gnome", "kde"):
+    if raw.get("desktop_preset") in ("auto", "cosmic", "gnome", "kde"):
         cfg["desktop_preset"] = raw["desktop_preset"]
     if raw.get("preset") in ("hizli", "normal", "yavas", "ozel"):
         cfg["preset"] = raw["preset"]
