@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The daemon no longer wakes up 40 times per second while idle, which
+  saves battery. Changes made in the settings app still apply at once;
+  manual edits to the config file are picked up within 2 seconds.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

@@ -84,6 +84,8 @@ pub const ABS_MT_TOOL_TYPE: u16 = 55;
 pub const ABS_MT_TRACKING_ID: u16 = 57;
 pub const ABS_MT_PRESSURE: u16 = 58;
 pub const TOOL_TYPE_PALM: i32 = 2;
+/// Silence after the last finger lifted before the touch is finalized.
+const LIFT_SILENCE_MS: f64 = 20.0;
 
 #[derive(Clone, Copy, Default)]
 struct Slot {
@@ -495,7 +497,10 @@ impl Recognizer {
 
     pub fn poll(&mut self, now_ms: f64) -> Vec<GestureEvent> {
         let mut events = Vec::new();
-        if self.cand.is_some() && self.active_count() == 0 && now_ms - self.last_frame_ts > 20.0 {
+        if self.cand.is_some()
+            && self.active_count() == 0
+            && now_ms - self.last_frame_ts > LIFT_SILENCE_MS
+        {
             self.empty_frames = 0;
             events.extend(self.finalize_empty(now_ms));
         }
@@ -515,6 +520,17 @@ impl Recognizer {
             }
         }
         events
+    }
+
+    /// Time after which `poll` has work to do without any new device event.
+    pub fn next_deadline(&self) -> Option<f64> {
+        let lift = (self.cand.is_some() && self.active_count() == 0)
+            .then_some(self.last_frame_ts + LIFT_SILENCE_MS);
+        let corner = self
+            .pending_corner
+            .as_ref()
+            .map(|(_, _, ts)| ts + self.cfg.corner_double_ms);
+        lift.into_iter().chain(corner).reduce(f64::min)
     }
 
     fn on_frame(&mut self, ts: f64) -> Vec<GestureEvent> {
