@@ -1,9 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=GestureFlow — Touchpad Gestures
+Name=GestureFlow
+GenericName=Touchpad Gestures
 Comment=Configure Linux touchpad gestures
 Exec=__GUI_BIN__
 Icon=gestureflow
 Terminal=false
 Categories=Settings;HardwareSettings;
+Keywords=touchpad;trackpad;gestures;swipe;pinch;
 StartupNotify=true
+StartupWMClass=io.github.GestureFlow

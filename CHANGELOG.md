@@ -11,9 +11,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   COSMIC, GNOME or KDE Plasma and sends that desktop's shortcuts. The
   detected desktop is in the service log and in D-Bus `GetStatus`.
 - Hardware test guide and a compatibility report form.
+- Undo (Ctrl+Z) for gesture and detection changes, and Reset to Defaults.
+- The Service tab checks touchpad and `uinput` access, offers the command
+  that fixes each problem, and has a Start at Login switch.
+- Detection thresholds can be edited under Detection → Advanced.
+- The touchpad map plays a gesture when you point at its card or make it.
+- Keyboard shortcuts for the settings app, and an About window with
+  details to paste into bug reports.
+
+### Changed
+
+- Settings app: the action menu is grouped and has icons, cards name the
+  chosen app, shortcut or workspace, and the editor only shows settings
+  that affect the gesture. Repeat and trigger mode are now one choice.
+- Choosing Next app or Previous app starts in step-by-step mode, so the
+  switcher no longer runs past the window you want.
 
 ### Fixed
 
+- Recording a shortcut saves the physical key, so it replays correctly on
+  Turkish and other non-US keyboard layouts, and Page Up, Page Down and
+  shifted number keys can be recorded.
+- The list view for narrow windows now appears; the window could not be
+  made small enough to reach it.
+- The selected tab is visible in the dark theme.
+- A failed save no longer leaves unsaved values on screen.
+- The setup warning no longer appears when the touchpad already works, and
+  a missing `uinput` module is now reported.
 - KDE Plasma: minimize window, workspace overview and go-to-workspace
   now use Plasma's default shortcuts.
 - `./uninstall.sh` also removes the udev rule and `uinput` autoload file
