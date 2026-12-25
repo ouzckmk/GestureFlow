@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-25
+
 ### Changed
 
 - The daemon no longer wakes up 40 times per second while idle, which
