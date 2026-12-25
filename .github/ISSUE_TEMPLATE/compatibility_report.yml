@@ -30,7 +30,7 @@ body:
   - type: input
     attributes:
       label: GestureFlow version & installation method
-      placeholder: v1.4.3 (.deb)
+      placeholder: v1.5.0 (.deb)
     validations:
       required: true
   - type: textarea
