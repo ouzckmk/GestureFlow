@@ -1,6 +1,6 @@
 # Maintainer: Oğuzhan Çakmak <ouzckmk06@gmail.com>
 pkgname=gestureflow
-pkgver=1.4.2
+pkgver=1.4.3
 pkgrel=1
 pkgdesc="Simple touchpad gestures for Linux — volume, brightness, windows and more"
 arch=('x86_64')
@@ -10,8 +10,8 @@ depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'libpulse')
 optdepends=('brightnessctl: fallback brightness control outside COSMIC')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ouzckmk/GestureFlow/archive/refs/tags/v$pkgver.tar.gz")
-# Refresh after creating the v1.4.2 tag, before publishing the AUR update.
-sha256sums=('e3efe8b213efedf675349d4f19eddce6ec559504819eb1e6581229f43b8ce00a')
+# Update together with pkgver, after the release tag exists.
+sha256sums=('f6260d6d6cbf439ceb9a4293cfad31bf5df26da855b93b8f4bb60d96edf7bcb0')
 install=gestureflow.install
 
 build() {
@@ -43,6 +43,7 @@ EOF
   sed "s#ExecStart=.*#ExecStart=/usr/bin/gestureflow-daemon#" systemd/gestureflow.service \
     | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/gestureflow.service"
   install -Dm644 data/99-gestureflow.rules "$pkgdir/usr/lib/udev/rules.d/99-gestureflow.rules"
+  install -Dm644 data/gestureflow-modules.conf "$pkgdir/usr/lib/modules-load.d/gestureflow.conf"
   install -Dm644 config/default.json "$pkgdir/usr/share/gestureflow/config/default.json"
   install -Dm644 README.md "$pkgdir/usr/share/doc/gestureflow/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/doc/gestureflow/LICENSE"
