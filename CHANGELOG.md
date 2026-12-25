@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The daemon no longer wakes up 40 times per second while idle, which
+  saves battery. Changes made in the settings app still apply at once;
+  manual edits to the config file are picked up within 2 seconds.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added
@@ -28,12 +34,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that affect the gesture. Repeat and trigger mode are now one choice.
 - Choosing Next app or Previous app starts in step-by-step mode, so the
   switcher no longer runs past the window you want.
-
-### Changed
-
-- The daemon no longer wakes up 40 times per second while idle, which
-  saves battery. Changes made in the settings app still apply at once;
-  manual edits to the config file are picked up within 2 seconds.
 
 ### Fixed
 
