@@ -13,6 +13,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   saves battery. Changes made in the settings app still apply at once;
   manual edits to the config file are picked up within 2 seconds.
 
+### Fixed
+
+- GNOME: brightness gestures work again on GNOME 49 and newer, which
+  removed the interface GestureFlow used.
+- GNOME: volume, brightness and mute gestures show the desktop's own
+  on-screen indicator.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

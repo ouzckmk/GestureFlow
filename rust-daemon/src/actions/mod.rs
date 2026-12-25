@@ -7,7 +7,7 @@ pub mod keyboard;
 
 pub use keyboard::parse_shortcut;
 
-use continuous::{ContState, LatestQueue};
+use continuous::{ContState, LatestQueue, MediaKeyTravel};
 use evdev::uinput::VirtualDevice;
 use evdev::Key;
 use keyboard::AltState;
@@ -24,6 +24,7 @@ pub struct Executor {
     uinput: Mutex<Option<VirtualDevice>>,
     conn: Option<zbus::Connection>,
     cont: Mutex<Option<ContState>>,
+    media_travel: Mutex<Option<MediaKeyTravel>>,
     alt: Mutex<AltState>,
     vol_q: Arc<LatestQueue<i64>>,
     bri_q: Arc<LatestQueue<f64>>,
@@ -54,6 +55,7 @@ impl Executor {
             uinput: Mutex::new(None),
             conn,
             cont: Mutex::new(None),
+            media_travel: Mutex::new(None),
             alt: Mutex::new(AltState::default()),
             vol_q,
             bri_q,
@@ -214,6 +216,7 @@ impl Executor {
                 self.maybe_start_inertia(f);
             }
             *self.cont.lock().unwrap() = None;
+            *self.media_travel.lock().unwrap() = None;
             self.close_sent.store(false, Ordering::Relaxed);
             return Ok(true);
         }
@@ -256,6 +259,10 @@ impl Executor {
                 .await),
             "mute" => {
                 *self.cont.lock().unwrap() = None;
+                if self.uses_media_keys() {
+                    self.tap_key(Key::KEY_MUTE);
+                    return Ok(true);
+                }
                 Ok(self.call_daemon("VolumeMuteToggle").await)
             }
             "app_next" => Ok(self.app_switch(false, event)),
@@ -456,6 +463,49 @@ mod tests {
         // An explicit choice is never overridden by detection.
         ex.set_desktop("gnome".into());
         assert_eq!(ex.effective_desktop(), "gnome");
+    }
+
+    #[tokio::test]
+    async fn gnome_volume_and_brightness_send_media_keys() {
+        let (ex, sink) = fake_executor().await;
+        ex.set_desktop("gnome".into());
+        let swipe = |dir: &str, phase: &str, dist: f64| ev("swipe", 4, dir, phase, dist, 16.0);
+
+        // 180 px is 10%: five fine volume steps, each with Shift held.
+        let up = binding(serde_json::json!({"action": "volume_up"}));
+        let down = binding(serde_json::json!({"action": "volume_down"}));
+        assert!(ex.dispatch(&up, &swipe("right", "start", 100.0)).await);
+        assert_eq!(count(&sink, Key::KEY_VOLUMEUP, 1), 0);
+        assert!(ex.dispatch(&up, &swipe("right", "repeat", 190.0)).await);
+        assert!(ex.dispatch(&up, &swipe("right", "repeat", 281.0)).await);
+        assert_eq!(count(&sink, Key::KEY_VOLUMEUP, 1), 5);
+        assert_eq!(count(&sink, Key::KEY_VOLUMEUP, 0), 5);
+        assert_eq!(count(&sink, Key::KEY_LEFTSHIFT, 1), 5);
+        assert_eq!(count(&sink, Key::KEY_LEFTSHIFT, 0), 5);
+        // Reversing without lifting goes back down.
+        assert!(ex.dispatch(&down, &swipe("left", "repeat", 200.0)).await);
+        assert_eq!(count(&sink, Key::KEY_VOLUMEDOWN, 1), 2);
+        assert!(ex.dispatch(&down, &swipe("left", "end", 200.0)).await);
+
+        // Shift+brightness means "this monitor only", so no Shift here.
+        sink.lock().unwrap().clear();
+        let bright = binding(serde_json::json!({"action": "brightness_up"}));
+        assert!(ex.dispatch(&bright, &swipe("up", "start", 100.0)).await);
+        assert!(ex.dispatch(&bright, &swipe("up", "repeat", 285.0)).await);
+        assert_eq!(count(&sink, Key::KEY_BRIGHTNESSUP, 1), 2);
+        assert_eq!(count(&sink, Key::KEY_LEFTSHIFT, 1), 0);
+
+        // A tap is one normal key press.
+        sink.lock().unwrap().clear();
+        assert!(ex.dispatch(&up, &ev("tap", 3, "", "tap", 0.0, 16.0)).await);
+        let mute = binding(serde_json::json!({"action": "mute"}));
+        assert!(
+            ex.dispatch(&mute, &ev("tap", 5, "", "tap", 0.0, 16.0))
+                .await
+        );
+        assert_eq!(count(&sink, Key::KEY_VOLUMEUP, 1), 1);
+        assert_eq!(count(&sink, Key::KEY_LEFTSHIFT, 1), 0);
+        assert_eq!(count(&sink, Key::KEY_MUTE, 1), 1);
     }
 
     #[tokio::test]

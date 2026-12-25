@@ -215,7 +215,9 @@ impl Executor {
         if guard.is_some() {
             return;
         }
-        let keys: Vec<Key> = keymap().values().cloned().collect();
+        let mut keys: Vec<Key> = keymap().values().cloned().collect();
+        // Sent for GNOME; not offered as custom shortcut keys.
+        keys.extend([Key::KEY_BRIGHTNESSUP, Key::KEY_BRIGHTNESSDOWN]);
         let attr: AttributeSet<Key> = keys.into_iter().collect();
         match VirtualDeviceBuilder::new()
             .and_then(|b| b.name("gestureflow-keys").with_keys(&attr))
@@ -243,6 +245,16 @@ impl Executor {
             out.push(InputEvent::new_now(EventType::SYNCHRONIZATION, 0, 0));
             let _ = dev.emit(&out);
         }
+    }
+    /// GNOME only shows its volume/brightness popup for its own media keys
+    /// (Shell rejects ShowOSD from other apps), and GNOME 49 removed the
+    /// D-Bus brightness interface, so gestures press those keys instead.
+    pub(super) fn uses_media_keys(&self) -> bool {
+        if self.effective_desktop() != "gnome" {
+            return false;
+        }
+        self.ensure_uinput();
+        self.has_key_sink() || self.uinput.lock().unwrap().is_some()
     }
     pub(super) fn tap_key(&self, k: Key) {
         self.emit_keys(&[(k, 1), (k, 0)]);

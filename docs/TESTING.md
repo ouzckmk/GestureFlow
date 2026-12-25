@@ -35,6 +35,7 @@ Most wanted: **GNOME**, **KDE Plasma**, and any **non-ELAN touchpad**
 - [ ] 3-finger swipe ←/→ switches apps.
 - [ ] 4-finger swipe ←/→ changes volume, and reverses when you swipe back.
 - [ ] 4-finger swipe ↑/↓ changes brightness.
+- [ ] Volume and brightness show the desktop's on-screen indicator.
 - [ ] 5-finger swipe ←/→ switches workspace (open two workspaces first).
 - [ ] 3-finger tap opens the overview, 4-finger tap the launcher, 5-finger
       tap mutes.
