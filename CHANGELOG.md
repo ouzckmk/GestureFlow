@@ -12,6 +12,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   detected desktop is in the service log and in D-Bus `GetStatus`.
 - Hardware test guide and a compatibility report form.
 
+### Changed
+
+- The daemon no longer wakes up 40 times per second while idle, which
+  saves battery. Changes made in the settings app still apply at once;
+  manual edits to the config file are picked up within 2 seconds.
+
 ### Fixed
 
 - KDE Plasma: minimize window, workspace overview and go-to-workspace

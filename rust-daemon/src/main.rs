@@ -9,16 +9,19 @@ mod recognizer;
 
 use actions::Executor;
 use config::{load_config, parse_gesture_key, Binding, Config};
+use nix::poll::{PollFd, PollFlags, PollTimeout};
+use nix::sys::eventfd::{EfdFlags, EventFd};
 use recognizer::{
     GestureEvent, Recognizer, SlotSnapshot, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE,
     ABS_MT_SLOT, ABS_MT_TOOL_TYPE, ABS_MT_TRACKING_ID, EV_ABS, EV_SYN, SYN_DROPPED, SYN_REPORT,
     TOOL_TYPE_PALM,
 };
 use std::collections::HashMap;
+use std::os::unix::io::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DBUS_NAME: &str = "io.github.GestureFlow.Daemon";
 const DBUS_PATH: &str = "/io/github/GestureFlow/Daemon";
@@ -36,6 +39,46 @@ struct DeviceSnapshot {
     current_slot: i32,
     slots: Vec<SlotSnapshot>,
     pressed_keys: Vec<u16>,
+}
+
+/// How often the config file is checked for edits made outside the GUI,
+/// which requests a reload over D-Bus instead. This is also the longest the
+/// device loop sleeps, so keep it long: every wakeup costs battery.
+const CONFIG_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+/// Buffered or suppressed frames are released after this long without fingers.
+const STUCK_FRAMES_MS: f64 = 100.0;
+
+/// Reload request that can wake the device loop out of `poll`.
+struct ReloadSignal(EventFd);
+
+impl ReloadSignal {
+    fn new() -> Self {
+        ReloadSignal(
+            EventFd::from_flags(EfdFlags::EFD_NONBLOCK | EfdFlags::EFD_CLOEXEC)
+                .expect("create reload eventfd"),
+        )
+    }
+    fn request(&self) {
+        let _ = self.0.arm();
+    }
+    /// Returns whether a reload was requested and clears the request.
+    fn take(&self) -> bool {
+        self.0.read().is_ok()
+    }
+}
+
+/// Sleep until the device has events, a reload is requested or the timeout
+/// passes. Returns the device's poll flags.
+fn wait_for_events(device: BorrowedFd, reload: &ReloadSignal, timeout: Duration) -> PollFlags {
+    let mut fds = [
+        PollFd::new(device, PollFlags::POLLIN),
+        PollFd::new(reload.0.as_fd(), PollFlags::POLLIN),
+    ];
+    let timeout = PollTimeout::try_from(timeout).unwrap_or(PollTimeout::MAX);
+    match nix::poll::poll(&mut fds, timeout) {
+        Ok(n) if n > 0 => fds[0].revents().unwrap_or(PollFlags::empty()),
+        _ => PollFlags::empty(),
+    }
 }
 
 fn log(msg: &str) {
@@ -60,7 +103,7 @@ pub struct Shared {
     io_calls: AtomicU64,
     busy: AtomicBool,
     frame_mode: Mutex<String>,
-    reload_requested: AtomicBool,
+    reload_requested: ReloadSignal,
     physical_active: AtomicBool,
     last_gesture: Mutex<Option<String>>,
     executor: Arc<Executor>,
@@ -831,7 +874,7 @@ impl<'a> LoopCtx<'a> {
         self.maybe_log_diag(recognizer, st);
         if st.mode != FrameMode::Forward
             && recognizer.active_count() == 0
-            && now_ms - recognizer.last_frame_ts > 100.0
+            && now_ms - recognizer.last_frame_ts > STUCK_FRAMES_MS
         {
             if let Some(v) = virt.as_mut() {
                 if st.mode == FrameMode::Buffer {
@@ -844,6 +887,24 @@ impl<'a> LoopCtx<'a> {
             st.buffer.clear();
             self.set_mode(st, FrameMode::Forward);
             log("frame-mode watchdog: released stuck buffer/suppress");
+        }
+    }
+
+    /// How long the device loop may sleep before `tick` has work to do.
+    fn idle_timeout(&self, st: &LoopState, recognizer: &Recognizer, now_ms: f64) -> Duration {
+        let stuck = (st.mode != FrameMode::Forward && recognizer.active_count() == 0)
+            .then_some(recognizer.last_frame_ts + STUCK_FRAMES_MS);
+        match recognizer
+            .next_deadline()
+            .into_iter()
+            .chain(stuck)
+            .reduce(f64::min)
+        {
+            // `tick` acts strictly after the deadline, so round up past it.
+            Some(at) => {
+                Duration::from_millis((at - now_ms).max(0.0) as u64 + 1).min(CONFIG_CHECK_INTERVAL)
+            }
+            None => CONFIG_CHECK_INTERVAL,
         }
     }
 
@@ -1152,19 +1213,21 @@ fn device_loop(
     let mut config_mtime: Option<SystemTime> = std::fs::metadata(&shared.config_path)
         .and_then(|m| m.modified())
         .ok();
-    let mut pollfds = [nix::poll::PollFd::new(
-        unsafe { std::os::unix::io::BorrowedFd::borrow_raw(raw_fd) },
-        nix::poll::PollFlags::POLLIN,
-    )];
+    let mut config_checked = Instant::now();
     let mut read_buf = vec![0u8; 65536];
     let mut dropping = false;
 
     loop {
         // config reload: mtime change or explicit request via D-Bus
-        let mtime_now = std::fs::metadata(&shared.config_path)
-            .and_then(|m| m.modified())
-            .ok();
-        let reload_flag = shared.reload_requested.swap(false, Ordering::Relaxed);
+        let reload_flag = shared.reload_requested.take();
+        let mtime_now = if reload_flag || config_checked.elapsed() >= CONFIG_CHECK_INTERVAL {
+            config_checked = Instant::now();
+            std::fs::metadata(&shared.config_path)
+                .and_then(|m| m.modified())
+                .ok()
+        } else {
+            config_mtime
+        };
         if reload_flag || mtime_now != config_mtime {
             config_mtime = mtime_now;
             if let Some(mut nc) = load_config_strict(&shared.config_path) {
@@ -1224,25 +1287,15 @@ fn device_loop(
 
         ctx.tick(&mut st, &mut recognizer, &mut virt, epoch_ms());
 
-        let ready = match nix::poll::poll(
-            &mut pollfds,
-            nix::poll::PollTimeout::try_from(std::time::Duration::from_millis(25)).unwrap(),
-        ) {
-            Ok(n) => n > 0,
-            Err(_) => false,
-        };
-        if !ready {
-            continue;
+        let timeout = ctx.idle_timeout(&st, &recognizer, epoch_ms());
+        let device = unsafe { BorrowedFd::borrow_raw(raw_fd) };
+        let ready = wait_for_events(device, &shared.reload_requested, timeout);
+        if ready.intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL) {
+            log("device hangup/error; ending session for rescan");
+            return;
         }
-        if let Some(rev) = pollfds[0].revents() {
-            if rev.intersects(
-                nix::poll::PollFlags::POLLHUP
-                    | nix::poll::PollFlags::POLLERR
-                    | nix::poll::PollFlags::POLLNVAL,
-            ) {
-                log("device hangup/error; ending session for rescan");
-                return;
-            }
+        if !ready.contains(PollFlags::POLLIN) {
+            continue;
         }
         if shared.busy.swap(true, Ordering::Relaxed) {
             continue; // reentrancy guard (should not happen single-threaded)
@@ -1344,7 +1397,7 @@ struct DaemonApi {
 impl DaemonApi {
     async fn reload(&self) -> bool {
         if load_config_strict(&self.shared.config_path).is_some() {
-            self.shared.reload_requested.store(true, Ordering::Relaxed);
+            self.shared.reload_requested.request();
             true
         } else {
             false
@@ -1444,7 +1497,7 @@ impl DaemonApi {
         cfg.enabled = enabled;
         match cfg.save_enabled(&self.shared.config_path, enabled) {
             Ok(()) => {
-                self.shared.reload_requested.store(true, Ordering::Relaxed);
+                self.shared.reload_requested.request();
                 true
             }
             Err(_) => false,
@@ -1606,7 +1659,7 @@ async fn main() {
         io_calls: AtomicU64::new(0),
         busy: AtomicBool::new(false),
         frame_mode: Mutex::new("forward".into()),
-        reload_requested: AtomicBool::new(false),
+        reload_requested: ReloadSignal::new(),
         physical_active: AtomicBool::new(false),
         last_gesture: Mutex::new(None),
         executor: executor.clone(),
@@ -1676,7 +1729,7 @@ async fn main() {
         let forced0 = forced_device.clone();
         std::thread::spawn(move || loop {
             let (dev_path, mut dev) = loop {
-                if shared2.reload_requested.swap(false, Ordering::Relaxed) {
+                if shared2.reload_requested.take() {
                     reload_without_device(&shared2);
                 }
                 let cfg_now = shared2.cfg.read().unwrap().clone();
@@ -1995,7 +2048,7 @@ mod status_tests {
             io_calls: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             frame_mode: Mutex::new("forward".into()),
-            reload_requested: AtomicBool::new(false),
+            reload_requested: ReloadSignal::new(),
             physical_active: AtomicBool::new(false),
             last_gesture: Mutex::new(None),
             executor: Executor::new(None).await,
@@ -2006,13 +2059,13 @@ mod status_tests {
         };
 
         assert!(!api.reload().await);
-        assert!(!shared.reload_requested.load(Ordering::Relaxed));
+        assert!(!shared.reload_requested.take());
         std::fs::write(&config_path, "{invalid json").unwrap();
         assert!(!api.reload().await);
-        assert!(!shared.reload_requested.load(Ordering::Relaxed));
+        assert!(!shared.reload_requested.take());
         std::fs::write(&config_path, r#"{"enabled":false}"#).unwrap();
         assert!(api.reload().await);
-        assert!(shared.reload_requested.load(Ordering::Relaxed));
+        assert!(shared.reload_requested.take());
         let _ = std::fs::remove_file(config_path);
     }
 
@@ -2034,7 +2087,7 @@ mod status_tests {
             io_calls: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             frame_mode: Mutex::new("forward".into()),
-            reload_requested: AtomicBool::new(false),
+            reload_requested: ReloadSignal::new(),
             physical_active: AtomicBool::new(false),
             last_gesture: Mutex::new(None),
             executor: Executor::new(None).await,
@@ -2061,7 +2114,7 @@ mod status_tests {
             io_calls: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             frame_mode: Mutex::new("forward".into()),
-            reload_requested: AtomicBool::new(false),
+            reload_requested: ReloadSignal::new(),
             physical_active: AtomicBool::new(false),
             last_gesture: Mutex::new(None),
             executor,
@@ -2343,7 +2396,7 @@ mod frame_gate_tests {
                     io_calls: AtomicU64::new(0),
                     busy: AtomicBool::new(false),
                     frame_mode: Mutex::new("forward".into()),
-                    reload_requested: AtomicBool::new(false),
+                    reload_requested: ReloadSignal::new(),
                     physical_active: AtomicBool::new(false),
                     last_gesture: Mutex::new(None),
                     executor: Executor::new(None).await,
@@ -2591,6 +2644,78 @@ mod frame_gate_tests {
         rig.frame(1100.0, &up(0..4));
         assert_eq!(rig.desktop().presses, 0);
         rig.desktop().assert_idle();
+    }
+
+    impl Rig {
+        fn timeout(&self, now: f64) -> Duration {
+            let ctx = LoopCtx {
+                shared: &self.shared,
+                actions: &self.actions,
+                sig_tx: &self.sig_tx,
+            };
+            ctx.idle_timeout(&self.st, &self.recognizer, now)
+        }
+    }
+
+    #[tokio::test]
+    async fn loop_only_wakes_early_for_pending_work() {
+        let mut rig = Rig::new(|_| {}).await;
+        assert_eq!(rig.timeout(0.0), CONFIG_CHECK_INTERVAL);
+
+        // Resting fingers need no wakeups; a lift is finalized promptly.
+        rig.frame(1000.0, &down(0..3, 50, 100));
+        assert_eq!(rig.timeout(1010.0), CONFIG_CHECK_INTERVAL);
+        rig.frame(1060.0, &up(0..3));
+        assert_eq!(rig.timeout(1060.0), Duration::from_millis(21));
+        rig.tick(1081.0);
+
+        // The corner tap now waits for its second tap, then goes idle.
+        assert!(rig.fired().is_empty());
+        assert_eq!(rig.timeout(1081.0), Duration::from_millis(351));
+        rig.tick(1432.0);
+        assert_eq!(rig.fired(), ["tap_3|tap"]);
+        assert_eq!(rig.timeout(1432.0), CONFIG_CHECK_INTERVAL);
+    }
+
+    #[tokio::test]
+    async fn every_wakeup_deadline_is_resolved_by_one_tick() {
+        // Otherwise the loop would spin on an expired deadline.
+        for (x, hold) in [(1500, 60.0), (50, 60.0), (1500, 600.0)] {
+            let mut rig = Rig::new(|_| {}).await;
+            rig.frame(1000.0, &down(0..3, x, 100));
+            let mut now = 1000.0 + hold;
+            rig.frame(now, &up(0..3));
+            let mut wakeups = 0;
+            while rig.timeout(now) < CONFIG_CHECK_INTERVAL {
+                now += rig.timeout(now).as_millis() as f64;
+                rig.tick(now);
+                wakeups += 1;
+                assert!(wakeups <= 2, "x={x} hold={hold} keeps waking");
+            }
+            assert!(rig.st.mode == FrameMode::Forward);
+            rig.desktop().assert_idle();
+        }
+    }
+
+    #[test]
+    fn reload_request_wakes_the_device_wait() {
+        let (device, _writer) = nix::unistd::pipe().unwrap();
+        let reload = Arc::new(ReloadSignal::new());
+        assert!(!reload.take());
+        assert!(wait_for_events(device.as_fd(), &reload, Duration::ZERO).is_empty());
+
+        let other = reload.clone();
+        let started = Instant::now();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            other.request();
+        });
+        let ready = wait_for_events(device.as_fd(), &reload, Duration::from_secs(10));
+        thread.join().unwrap();
+        assert!(ready.is_empty(), "the device itself has no events");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(reload.take());
+        assert!(!reload.take(), "a request is handled once");
     }
 
     #[tokio::test]
