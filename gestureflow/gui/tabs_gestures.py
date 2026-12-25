@@ -1,48 +1,85 @@
 """Gestures tab: wide touchpad map, narrow list fallback and corner taps."""
 
+import copy
+
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from ..models import FINGER_COUNTS
+from ..models import FINGER_COUNTS, parse_gesture_key
 from .common import (
+    ACTION_GROUPS,
+    ACTION_ICONS,
     ACTION_LABELS,
+    ALWAYS_REPEATING_ACTIONS,
+    APP_SWITCH_ACTIONS,
+    APP_SWITCH_STEP_PX,
     CONTINUOUS_ACTIONS,
-    binding_summary,
-    combo_row,
+    DEFAULT_STEP_PX,
+    DETAIL_ACTIONS,
+    binding_title,
     compact_gesture,
     gesture_key_label,
     gesture_segment,
     icon_button,
+    is_single_shot,
     preserved_extras,
     segment_box,
-    short_action_label,
+    sentence_case,
+    set_accessible_label,
     split_last_gesture,
+    trigger_mode,
 )
 from .editor import ActionEditor
+from .touchpad import FingersView
 
-ACTION_KEYS = list(ACTION_LABELS)
-INVALID_INDEX = 4294967295
 HIGHLIGHT_MS = 1500
-REPEAT_DEFAULT_ACTIONS = frozenset(CONTINUOUS_ACTIONS) | {"app_next", "app_prev"}
-STEP_DEFAULTS = {"app_next": 260, "app_prev": 260}
+DEFAULT_SEGMENT = 3
+LIVE_HINT = "Make a gesture on your touchpad to see it here"
+LIVE_OFFLINE = "The service is not running, so gestures are not detected"
+TWO_FINGER_HINT = (
+    "Your desktop already uses two fingers for scrolling, zooming and "
+    "right-click. Anything you assign here happens as well.")
+CORNER_HINT = "Double-tap a corner with any number of fingers"
+
+# Direction -> (caption, icon) for swipes, pinches and corners.
+DIRECTIONS = {
+    "up": ("Up", "go-up-symbolic"),
+    "down": ("Down", "go-down-symbolic"),
+    "left": ("Left", "go-previous-symbolic"),
+    "right": ("Right", "go-next-symbolic"),
+    "in": ("Pinch in", "view-restore-symbolic"),
+    "out": ("Pinch out", "view-fullscreen-symbolic"),
+    "top_left": ("Top left", None),
+    "top_right": ("Top right", None),
+    "bottom_left": ("Bottom left", None),
+    "bottom_right": ("Bottom right", None),
+}
+
+
+def gesture_caption(key):
+    """(caption, icon name or None) shown on a gesture's card."""
+    kind, _fingers, direction = parse_gesture_key(key)
+    if kind == "tap":
+        return "Tap", "media-record-symbolic"
+    return DIRECTIONS[direction]
 
 
 def segment_gesture_specs(seg):
-    """Cards for one wide-map segment: (key, caption, column, row)."""
+    """Cards for one wide-map segment: (key, column, row)."""
     if seg == "corners":
         return [
-            ("cornerdbl_top_left", "↖ Top left", 0, 0),
-            ("cornerdbl_top_right", "↗ Top right", 2, 0),
-            ("cornerdbl_bottom_left", "↙ Bottom left", 0, 2),
-            ("cornerdbl_bottom_right", "↘ Bottom right", 2, 2),
+            ("cornerdbl_top_left", 0, 0),
+            ("cornerdbl_top_right", 2, 0),
+            ("cornerdbl_bottom_left", 0, 2),
+            ("cornerdbl_bottom_right", 2, 2),
         ]
     n = int(seg)
     return [
-        (f"swipe_{n}_up", "↑ Up", 1, 0),
-        (f"swipe_{n}_left", "← Left", 0, 1),
-        (f"swipe_{n}_right", "→ Right", 2, 1),
-        (f"swipe_{n}_down", "↓ Down", 1, 2),
-        (f"pinch_{n}_in", "⤡ Pinch in", 0, 2),
-        (f"pinch_{n}_out", "⤢ Pinch out", 2, 2),
+        (f"swipe_{n}_up", 1, 0),
+        (f"swipe_{n}_left", 0, 1),
+        (f"swipe_{n}_right", 2, 1),
+        (f"swipe_{n}_down", 1, 2),
+        (f"pinch_{n}_in", 0, 2),
+        (f"pinch_{n}_out", 2, 2),
     ]
 
 
@@ -54,95 +91,98 @@ def segment_gesture_keys(seg):
     return keys
 
 
-def binding_notes(binding):
-    """Show only binding details and fine-tuning that differ from defaults."""
+def binding_notes(binding, key=None):
+    """Show only tuning that differs from the action's defaults."""
     b = binding or {}
     action = b.get("action", "none")
+    if action == "none":
+        return ""
     parts = []
-    if b.get("command"):
+    if action == "command" and b.get("command"):
         parts.append(b["command"])
-    if b.get("shortcut"):
-        parts.append(b["shortcut"])
-    if b.get("app_name") or b.get("app_id"):
-        parts.append(b.get("app_name") or b.get("app_id"))
-    if b.get("workspace"):
-        parts.append(f"Workspace {b['workspace']}")
-    repeat = bool(b.get("repeat"))
-    mode = b.get("step_mode") or "continuous"
-    if mode == "once":
-        parts.append("Once")
-    elif repeat and action not in REPEAT_DEFAULT_ACTIONS:
-        parts.append("Repeat")
-    elif not repeat and action in REPEAT_DEFAULT_ACTIONS:
-        parts.append("Repeat off")
-    gain = b.get("gain")
-    if gain not in (None, 1.0):
-        parts.append(f"gain {gain}×")
-    if b.get("repeat_ms"):
-        parts.append(f"repeat {b['repeat_ms']} ms")
+    if key is not None and is_single_shot(key):
+        return " • ".join(parts)
+
+    mode = trigger_mode(b)
+    step_px = b.get("step_px", DEFAULT_STEP_PX)
     if mode == "step":
-        step_px = b.get("step_px", 240)
-        default_step = STEP_DEFAULTS.get(action)
-        if default_step is None or step_px != default_step:
-            parts.append(f"Step {step_px}")
-    elif mode == "continuous" and action in STEP_DEFAULTS:
-        parts.append("Continuous")
+        if action not in APP_SWITCH_ACTIONS or step_px != APP_SWITCH_STEP_PX:
+            parts.append(f"Every {step_px} units")
+    elif mode == "once":
+        if action in ALWAYS_REPEATING_ACTIONS:
+            parts.append("Once per swipe")
+    elif action not in CONTINUOUS_ACTIONS:
+        parts.append("Repeats while swiping")
+    gain = b.get("gain")
+    if action in CONTINUOUS_ACTIONS and gain not in (None, 1.0):
+        parts.append(f"{gain:g}× speed")
+    if b.get("repeat_ms") and mode != "once":
+        parts.append(f"at most every {b['repeat_ms']} ms")
     return " • ".join(parts)
+
+
+def reversed_bindings(bindings, seg):
+    """Bindings with opposite directions of one segment swapped."""
+    if seg == "corners":
+        pairs = [("cornerdbl_top_left", "cornerdbl_top_right"),
+                 ("cornerdbl_bottom_left", "cornerdbl_bottom_right")]
+    else:
+        pairs = [(f"swipe_{seg}_left", f"swipe_{seg}_right"),
+                 (f"swipe_{seg}_up", f"swipe_{seg}_down"),
+                 (f"pinch_{seg}_in", f"pinch_{seg}_out")]
+    swapped = dict(bindings)
+    for a, b in pairs:
+        first, second = swapped.pop(a, None), swapped.pop(b, None)
+        if first is not None:
+            swapped[b] = first
+        if second is not None:
+            swapped[a] = second
+    return swapped
 
 
 class GesturesMixin:
     def _build_matrix_page(self):
-        self._cards = getattr(self, "_cards", None) or {}
-        self._row_combos = getattr(self, "_row_combos", None) or {}
-        self._row_marks = getattr(self, "_row_marks", None) or {}
-        self._segments = getattr(self, "_segments", None) or {}
+        self._cards = {}
+        self._rows = {}
+        self._pads = {}
+        self._segments = {}
 
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        page.set_margin_top(16)
+        page.set_margin_top(12)
         page.set_margin_bottom(16)
         page.set_margin_start(24)
         page.set_margin_end(24)
+        self._gestures_box = page
 
         selector_items = [
             (n, f"{n} fingers") for n in FINGER_COUNTS
         ] + [("corners", "Corners")]
-        seg_box, buttons = segment_box(selector_items, self._on_segment_toggled)
-        self._segments.update(buttons)
-        self._segment_selector = seg_box
+        seg_box, self._segments = segment_box(
+            selector_items, self._on_segment_toggled)
         page.append(seg_box)
 
         self._wide_segment_stack = Gtk.Stack()
         self._wide_segment_stack.set_transition_type(
-            Gtk.StackTransitionType.NONE)
-        self._wide_segment_stack.set_hhomogeneous(False)
-        self._wide_segment_stack.set_vhomogeneous(False)
+            Gtk.StackTransitionType.CROSSFADE)
+        self._wide_segment_stack.set_transition_duration(120)
         self._wide_segment_stack.set_hexpand(True)
-        for seg in list(FINGER_COUNTS) + ["corners"]:
+        for seg in [*FINGER_COUNTS, "corners"]:
             self._wide_segment_stack.add_named(
                 self._build_wide_grid(seg), f"seg-{seg}")
 
         wide_scroll = Gtk.ScrolledWindow()
         wide_scroll.set_policy(
             Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        wide_scroll.set_hexpand(True)
-        wide_scroll.set_vexpand(True)
         wide_scroll.set_child(self._wide_segment_stack)
-        self._gestures_wide = wide_scroll
 
         narrow_page = Adw.PreferencesPage()
         self._segment_groups = {}
-        for n in FINGER_COUNTS:
-            group = self._build_finger_group(n)
-            self._segment_groups[n] = group
+        for seg in [*FINGER_COUNTS, "corners"]:
+            group = self._build_list_group(seg)
+            self._segment_groups[seg] = group
             narrow_page.add(group)
-        corners = self._build_corners_group()
-        self._segment_groups["corners"] = corners
-        narrow_page.add(corners)
-        self._gestures_narrow = narrow_page
 
         self._gestures_stack = Gtk.Stack()
-        self._gestures_stack.set_transition_type(
-            Gtk.StackTransitionType.NONE)
         self._gestures_stack.set_hhomogeneous(False)
         self._gestures_stack.set_vhomogeneous(False)
         self._gestures_stack.set_hexpand(True)
@@ -151,50 +191,58 @@ class GesturesMixin:
         self._gestures_stack.add_named(narrow_page, "narrow")
         page.append(self._gestures_stack)
 
-        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        self._segment_hint = Gtk.Label(wrap=True)
+        self._segment_hint.set_justify(Gtk.Justification.CENTER)
+        self._segment_hint.add_css_class("dim-label")
+        self._segment_hint.add_css_class("caption")
+        page.append(self._segment_hint)
 
+        page.append(self._build_live_bar())
+
+        self._swap_btn = icon_button(
+            "object-flip-horizontal-symbolic", "Reverse Directions",
+            "Swap left with right, up with down and pinch in with pinch out")
+        self._swap_btn.add_css_class("flat")
+        self._swap_btn.set_halign(Gtk.Align.CENTER)
+        self._swap_btn.connect("clicked", lambda _b: self._on_reverse())
+        page.append(self._swap_btn)
+
+        clamp = Adw.Clamp(maximum_size=1000, tightening_threshold=800)
+        clamp.set_child(page)
+
+        self._set_segment(DEFAULT_SEGMENT)
+        self._refresh_cells()
+        return clamp
+
+    def _build_live_bar(self):
         live = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         live.add_css_class("gf-live")
-        live.set_valign(Gtk.Align.CENTER)
-        live.set_size_request(-1, 64)
+        live.add_css_class("gf-live-idle")
         self._live_banner = live
 
-        self._live_label = Gtk.Label(label="Detected: —", xalign=0)
+        icon = Gtk.Image.new_from_icon_name("input-touchpad-symbolic")
+        live.append(icon)
+
+        self._live_label = Gtk.Label(label=LIVE_HINT, xalign=0)
         self._live_label.set_hexpand(True)
         self._live_label.set_wrap(True)
         live.append(self._live_label)
 
         self._live_test_btn = icon_button(
             "media-playback-start-symbolic", "Test",
-            "Test the last detected gesture")
-        self._live_test_btn.add_css_class("flat")
+            "Run the last detected gesture's action")
         self._live_test_btn.connect("clicked", self._on_live_test_clicked)
-        live.append(self._live_test_btn)
-
         self._live_settings_btn = icon_button(
             "emblem-system-symbolic", "Tune",
             "Tune the last detected gesture")
-        self._live_settings_btn.add_css_class("flat")
         self._live_settings_btn.connect(
             "clicked", self._on_live_settings_clicked)
-        live.append(self._live_settings_btn)
-        self._set_live_sensitive(False)
-        bottom.append(live)
-
-        swap_btn = icon_button(
-            "object-flip-horizontal-symbolic", "Reverse Directions",
-            "Reverse directions in this section")
-        swap_btn.add_css_class("gf-swap")
-        swap_btn.set_halign(Gtk.Align.CENTER)
-        swap_btn.connect("clicked", lambda _b: self._on_global_swap())
-        self._swap_btn = swap_btn
-        bottom.append(swap_btn)
-
-        page.append(bottom)
-
-        self._set_segment(FINGER_COUNTS[0])
-        self._refresh_cells()
-        return page
+        for button in (self._live_test_btn, self._live_settings_btn):
+            button.add_css_class("flat")
+            button.set_valign(Gtk.Align.CENTER)
+            button.set_visible(False)
+            live.append(button)
+        return live
 
     # -- wide touchpad map --------------------------------------------------
 
@@ -203,176 +251,168 @@ class GesturesMixin:
         grid.set_column_homogeneous(True)
         grid.set_column_spacing(16)
         grid.set_row_spacing(16)
-        grid.set_hexpand(True)
-        grid.set_halign(Gtk.Align.FILL)
-        for key, caption, col, row in segment_gesture_specs(seg):
-            grid.attach(self._make_card(key, caption), col, row, 1, 1)
+        grid.set_margin_top(2)
+        grid.set_margin_bottom(4)
+        specs = segment_gesture_specs(seg)
+        if seg == "corners":
+            # The pad fills the map and the cards sit in its corners.
+            grid.attach(self._make_corner_pad(), 0, 0, 3, 3)
+            for key, col, row in specs:
+                card = self._make_card(key)
+                card.add_css_class("gf-corner-card")
+                card.set_valign(Gtk.Align.START if row == 0 else Gtk.Align.END)
+                card.set_vexpand(True)
+                if row == 0:
+                    card.set_margin_top(16)
+                else:
+                    card.set_margin_bottom(16)
+                if col == 0:
+                    card.set_margin_start(16)
+                else:
+                    card.set_margin_end(16)
+                grid.attach(card, col, row, 1, 1)
+            return grid
+        for key, col, row in specs:
+            grid.attach(self._make_card(key), col, row, 1, 1)
         grid.attach(self._make_pad(seg), 1, 1, 1, 1)
         return grid
 
-    def _make_card(self, key, caption, height=80, css_extra=None):
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    def _make_card(self, key, height=80):
+        caption, icon_name = gesture_caption(key)
+        root = Gtk.Overlay()
         root.add_css_class("gf-card")
-        if css_extra:
-            root.add_css_class(css_extra)
         root.set_hexpand(True)
         root.set_valign(Gtk.Align.CENTER)
         root.set_size_request(-1, height)
 
-        overlay = Gtk.Overlay()
-        overlay.set_hexpand(True)
-        overlay.set_vexpand(True)
-
         button = Gtk.Button()
         button.add_css_class("gf-card-main")
-        button.set_hexpand(True)
-        button.set_vexpand(True)
         button.connect("clicked", self._on_card_clicked, key)
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        content.set_hexpand(True)
-        content.set_halign(Gtk.Align.FILL)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         content.set_valign(Gtk.Align.CENTER)
 
-        cap = Gtk.Label(label=caption, xalign=0.5)
+        cap = Gtk.Box(spacing=5)
         cap.add_css_class("gf-card-caption")
-        cap.set_halign(Gtk.Align.FILL)
+        cap.set_halign(Gtk.Align.CENTER)
+        if icon_name:
+            cap.append(Gtk.Image.new_from_icon_name(icon_name))
+        cap.append(Gtk.Label(label=caption))
         content.append(cap)
 
-        action = Gtk.Label(label="+ Assign ▾", xalign=0.5)
+        action = Gtk.Box(spacing=6)
         action.add_css_class("gf-card-action")
-        action.set_halign(Gtk.Align.FILL)
-        action.set_ellipsize(Pango.EllipsizeMode.END)
-        action.set_max_width_chars(22)
+        action.set_halign(Gtk.Align.CENTER)
+        icon = Gtk.Image()
+        action.append(icon)
+        label = Gtk.Label()
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        action.append(label)
+        arrow = Gtk.Image.new_from_icon_name("pan-down-symbolic")
+        arrow.add_css_class("gf-card-arrow")
+        action.append(arrow)
         content.append(action)
 
+        notes = Gtk.Label()
+        notes.add_css_class("gf-card-notes")
+        notes.set_ellipsize(Pango.EllipsizeMode.END)
+        content.append(notes)
+
         button.set_child(content)
-        overlay.set_child(button)
+        root.set_child(button)
 
         settings = Gtk.Button(icon_name="emblem-system-symbolic")
         settings.add_css_class("flat")
         settings.add_css_class("gf-card-settings")
         settings.set_valign(Gtk.Align.START)
         settings.set_halign(Gtk.Align.END)
-        settings.set_tooltip_text(f"Ayarlar: {gesture_key_label(key)}")
+        tip = f"Tune {gesture_key_label(key)}"
+        settings.set_tooltip_text(tip)
+        set_accessible_label(settings, tip)
         settings.connect("clicked", self._on_card_settings_clicked, key)
-        overlay.add_overlay(settings)
+        root.add_overlay(settings)
 
-        root.append(overlay)
+        # Pointing at a card, or tabbing to it, plays its gesture on the pad.
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda *_args: self._preview_gesture(key))
+        root.add_controller(motion)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("enter", lambda *_args: self._preview_gesture(key))
+        button.add_controller(focus)
+
         self._cards[key] = {
             "root": root,
             "button": button,
-            "label": action,
-            "caption": cap,
+            "icon": icon,
+            "label": label,
+            "notes": notes,
             "settings": settings,
         }
         return root
 
-    def _make_pad(self, seg):
+    def _make_pad(self, fingers):
+        pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        pad.add_css_class("gf-pad")
+        pad.set_vexpand(True)
+        pad.set_size_request(-1, 210)
+        view = FingersView(fingers)
+        self._pads[fingers] = view
+        pad.append(view)
+        pad.append(self._make_card(f"tap_{fingers}", height=72))
+        return pad
+
+    def _make_corner_pad(self):
         pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         pad.add_css_class("gf-pad")
-        pad.set_hexpand(True)
-        pad.set_valign(Gtk.Align.FILL)
-        pad.set_size_request(-1, 240)
-
-        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
-        inner.set_hexpand(True)
-        inner.set_halign(Gtk.Align.FILL)
+        pad.set_vexpand(True)
+        pad.set_size_request(-1, 340)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         inner.set_valign(Gtk.Align.CENTER)
-
-        if seg == "corners":
-            icon = Gtk.Image.new_from_icon_name("input-touchpad-symbolic")
-            icon.set_pixel_size(56)
-            icon.add_css_class("dim-label")
-            icon.set_halign(Gtk.Align.CENTER)
-            inner.append(icon)
-            hint = Gtk.Label(label="Double-tap a corner")
-            hint.add_css_class("gf-pad-hint")
-            hint.set_halign(Gtk.Align.CENTER)
-            hint.set_justify(Gtk.Justification.CENTER)
-            inner.append(hint)
-        else:
-            n = int(seg)
-            dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            dots.set_halign(Gtk.Align.CENTER)
-            dots.add_css_class("gf-dots")
-            for _ in range(n):
-                dot = Gtk.Box()
-                dot.add_css_class("gf-dot")
-                dot.set_size_request(30, 30)
-                dots.append(dot)
-            inner.append(dots)
-            tap_card = self._make_card(
-                f"tap_{n}", "● Tap", height=60, css_extra="gf-tap")
-            inner.append(tap_card)
-
+        inner.set_vexpand(True)
+        inner.add_css_class("dim-label")
+        icon = Gtk.Image.new_from_icon_name("input-touchpad-symbolic")
+        icon.set_pixel_size(48)
+        inner.append(icon)
+        inner.append(Gtk.Label(label=CORNER_HINT))
         pad.append(inner)
         return pad
 
+    def _preview_gesture(self, key):
+        view = self._pads.get(gesture_segment(key))
+        if view is not None:
+            view.preview(key)
+
     # -- narrow list fallback ----------------------------------------------
 
-    def _direction_row(self, key, label, icon_name=None):
-        row = combo_row(
-            label, list(ACTION_LABELS.values()), tooltip_text=key)
+    def _build_list_group(self, seg):
+        group = Adw.PreferencesGroup()
+        for key in segment_gesture_keys(seg):
+            group.add(self._make_row(key))
+        return group
+
+    def _make_row(self, key):
+        kind, _fingers, _direction = parse_gesture_key(key)
+        caption, icon_name = gesture_caption(key)
+        title = f"Swipe {caption.lower()}" if kind == "swipe" else caption
+        row = Adw.ActionRow(title=title)
+        row.set_use_markup(False)
+        row.set_activatable(True)
         if icon_name:
-            icon = Gtk.Image.new_from_icon_name(icon_name)
-            icon.set_valign(Gtk.Align.CENTER)
-            row.add_prefix(icon)
+            row.add_prefix(Gtk.Image.new_from_icon_name(icon_name))
 
-        mark = Gtk.Image.new_from_icon_name("object-select-symbolic")
-        mark.add_css_class("accent")
-        mark.set_valign(Gtk.Align.CENTER)
-        mark.set_visible(False)
-        row.add_suffix(mark)
-        self._row_marks[key] = mark
+        settings = Gtk.Button(icon_name="emblem-system-symbolic")
+        settings.add_css_class("flat")
+        settings.set_valign(Gtk.Align.CENTER)
+        tip = f"Tune {gesture_key_label(key)}"
+        settings.set_tooltip_text(tip)
+        set_accessible_label(settings, tip)
+        settings.connect("clicked", self._on_card_settings_clicked, key)
+        row.add_suffix(settings)
+        row.add_suffix(Gtk.Image.new_from_icon_name("pan-down-symbolic"))
 
-        play = Gtk.Button(icon_name="media-playback-start-symbolic")
-        play.add_css_class("flat")
-        play.set_valign(Gtk.Align.CENTER)
-        play.set_tooltip_text(f"Test gesture: {gesture_key_label(key)}")
-        play.connect("clicked", self._on_row_test_clicked, key)
-        row.add_suffix(play)
-
-        tune = Gtk.Button(icon_name="emblem-system-symbolic")
-        tune.add_css_class("flat")
-        tune.set_valign(Gtk.Align.CENTER)
-        tune.set_tooltip_text("Fine-tuning")
-        tune.connect("clicked", self._on_detail_clicked, key)
-        row.add_suffix(tune)
-
-        row.connect("notify::selected", self._on_row_combo_changed, key)
-        self._row_combos[key] = row
+        row.connect("activated", self._on_card_clicked, key)
+        self._rows[key] = {"root": row, "settings": settings}
         return row
-
-    def _build_finger_group(self, n):
-        group = Adw.PreferencesGroup(title=f"{n} Fingers")
-        rows_def = [
-            (f"swipe_{n}_left", "Swipe left", "go-previous-symbolic"),
-            (f"swipe_{n}_right", "Swipe right", "go-next-symbolic"),
-            (f"swipe_{n}_up", "Swipe up", "go-up-symbolic"),
-            (f"swipe_{n}_down", "Swipe down", "go-down-symbolic"),
-            (f"pinch_{n}_in", "Pinch in", "zoom-out-symbolic"),
-            (f"pinch_{n}_out", "Pinch out", "zoom-in-symbolic"),
-            (f"tap_{n}", "Tap", None),
-        ]
-        for key, label, icon_name in rows_def:
-            group.add(self._direction_row(key, label, icon_name))
-        return group
-
-    def _build_corners_group(self):
-        group = Adw.PreferencesGroup(title="Corners")
-        group.set_description(
-            "Quickly double-tap a corner (any finger count). "
-            "A single tap triggers that finger count's normal tap binding.")
-        rows_def = [
-            ("cornerdbl_top_left", "Top left corner"),
-            ("cornerdbl_top_right", "Top right corner"),
-            ("cornerdbl_bottom_left", "Bottom left corner"),
-            ("cornerdbl_bottom_right", "Bottom right corner"),
-        ]
-        for key, label in rows_def:
-            group.add(self._direction_row(key, label))
-        return group
 
     # -- segment selection --------------------------------------------------
 
@@ -382,151 +422,212 @@ class GesturesMixin:
 
     def _set_segment(self, seg):
         self._current_segment = seg
-        if isinstance(seg, int):
-            self._current_finger = seg
-        btn = getattr(self, "_segments", {}).get(seg)
+        btn = self._segments.get(seg)
         if btn is not None and not btn.get_active():
             btn.set_active(True)
-        stack = getattr(self, "_wide_segment_stack", None)
-        if stack is not None:
-            stack.set_visible_child_name(f"seg-{seg}")
-        for seg_key, group in getattr(self, "_segment_groups", {}).items():
+        self._wide_segment_stack.set_visible_child_name(f"seg-{seg}")
+        for seg_key, group in self._segment_groups.items():
             group.set_visible(seg_key == seg)
-        first_key = f"swipe_{seg}_left" if isinstance(seg, int) \
-            else "cornerdbl_top_left"
-        self._set_selected_key(first_key)
+        self._update_segment_hint()
 
-    def _on_global_swap(self):
-        if getattr(self, "_current_segment", None) == "corners":
-            pairs = [("cornerdbl_top_left", "cornerdbl_top_right"),
-                     ("cornerdbl_bottom_left", "cornerdbl_bottom_right")]
-            self._swap_pairs(pairs, "Corner directions reversed")
-        else:
-            self._swap_row(self._current_finger)
+    def _update_segment_hint(self):
+        hint = getattr(self, "_segment_hint", None)
+        if hint is None:
+            return
+        text = ""
+        if self._current_segment == 2:
+            text = TWO_FINGER_HINT
+        elif self._current_segment == "corners" \
+                and self._gestures_stack.get_visible_child_name() == "narrow":
+            text = CORNER_HINT
+        hint.set_label(text)
+        hint.set_visible(bool(text))
 
-    # -- rows ---------------------------------------------------------------
+    def _set_gestures_narrow(self, narrow):
+        """Swap the touchpad map for the list when the window is narrow."""
+        self._gestures_stack.set_visible_child_name(
+            "narrow" if narrow else "wide")
+        margin = 12 if narrow else 24
+        self._gestures_box.set_margin_start(margin)
+        self._gestures_box.set_margin_end(margin)
+        for seg, button in self._segments.items():
+            if seg != "corners":
+                full = f"{seg} fingers"
+                button.set_label(str(seg) if narrow else full)
+                set_accessible_label(button, full)
+        for button, label in ((self._live_test_btn, "Test"),
+                              (self._live_settings_btn, "Tune")):
+            button.get_child().set_label("" if narrow else label)
+            set_accessible_label(button, label)
+        self._update_segment_hint()
 
-    def _row_subtitle(self, binding):
-        return binding_notes(binding)
-
-    # -- refresh / save -----------------------------------------------------
+    # -- refresh ------------------------------------------------------------
 
     def _refresh_cells(self):
         bindings = self.cfg.get("bindings") or {}
-        self._refreshing = True
-        try:
-            for key, row in getattr(self, "_row_combos", {}).items():
-                b = bindings.get(key) or {}
-                target = b.get("action", "none")
-                idx = ACTION_KEYS.index(target) if target in ACTION_KEYS else 0
-                if row.get_selected() != idx:
-                    row.set_selected(idx)
-                row.set_subtitle(self._row_subtitle(b))
-                row.set_opacity(0.55 if target in (None, "none") else 1.0)
-            self._refresh_cards(bindings)
-        finally:
-            self._refreshing = False
+        for key, widgets in self._cards.items():
+            self._refresh_card(key, widgets, bindings.get(key) or {})
+        for key, widgets in self._rows.items():
+            binding = bindings.get(key) or {}
+            unassigned = binding.get("action", "none") == "none"
+            notes = binding_notes(binding, key)
+            subtitle = "Not assigned" if unassigned else binding_title(binding)
+            widgets["root"].set_subtitle(
+                f"{subtitle} • {notes}" if notes else subtitle)
+            widgets["settings"].set_visible(not unassigned)
+            self._toggle_class(
+                widgets["root"], "gf-row-unassigned", unassigned)
 
-    def _refresh_cards(self, bindings):
-        for key, widgets in getattr(self, "_cards", {}).items():
-            b = bindings.get(key) or {}
-            action = b.get("action", "none")
-            unassigned = action in (None, "none")
-            label = widgets.get("label")
-            if label is not None:
-                if unassigned:
-                    label.set_text("+ Assign ▾")
-                else:
-                    label.set_text(f"{short_action_label(action)} ▾")
-            root = widgets.get("root")
-            if root is not None:
-                if unassigned:
-                    root.add_css_class("gf-card-unassigned")
-                else:
-                    root.remove_css_class("gf-card-unassigned")
-            button = widgets.get("button")
-            if button is not None:
-                if unassigned:
-                    tip = (f"{gesture_key_label(key)}\n"
-                           "Unassigned — click to choose an action")
-                else:
-                    summary = binding_summary(b)
-                    notes = binding_notes(b)
-                    tip = f"{gesture_key_label(key)}\n{summary}"
-                    if notes:
-                        tip += f"\n{notes}"
-                button.set_tooltip_text(tip)
+    @staticmethod
+    def _toggle_class(widget, name, enabled):
+        if enabled:
+            widget.add_css_class(name)
+        else:
+            widget.remove_css_class(name)
 
-    # -- card interactions --------------------------------------------------
+    def _refresh_card(self, key, widgets, binding):
+        action = binding.get("action", "none")
+        unassigned = action == "none"
+        title = binding_title(binding)
+        notes = binding_notes(binding, key)
+        widgets["icon"].set_from_icon_name(
+            "list-add-symbolic" if unassigned
+            else ACTION_ICONS.get(action, "system-run-symbolic"))
+        widgets["label"].set_text(title)
+        widgets["notes"].set_text(notes)
+        widgets["notes"].set_visible(bool(notes))
+        widgets["settings"].set_visible(not unassigned)
+        self._toggle_class(widgets["root"], "gf-card-unassigned", unassigned)
+
+        gesture = sentence_case(gesture_key_label(key))
+        state = "not assigned" if unassigned else title
+        tip = "\n".join(
+            part for part in (gesture, "" if unassigned else title, notes)
+            if part)
+        widgets["button"].set_tooltip_text(tip)
+        set_accessible_label(widgets["button"], f"{gesture}: {state}")
+
+    # -- choosing an action -------------------------------------------------
 
     def _apply_action_choice(self, key, action):
-        bindings = self.cfg.get("bindings") or {}
-        existing = dict(bindings.get(key) or {})
-        if action in ("command", "shortcut", "launch", "workspace_goto"):
-            cur = dict(existing)
-            cur["action"] = action
-            self._open_editor(key, provisional=cur)
+        existing = (self.cfg.get("bindings") or {}).get(key) or {}
+        if action in DETAIL_ACTIONS:
+            self._open_editor(key, provisional={**existing, "action": action})
             return
         if action == "none":
             self._save_binding(key, None)
             return
-        nb = {"action": action}
-        nb.update(preserved_extras(existing, action))
-        self._save_binding(key, nb)
+        binding = {"action": action}
+        if not is_single_shot(key):
+            binding.update(preserved_extras(existing, action))
+        self._save_binding(key, binding)
 
-    def _on_card_clicked(self, button, key):
-        self._set_selected_key(key)
-        self._open_action_popover(button, key)
+    def _on_card_clicked(self, widget, key):
+        self._open_action_popover(widget, key)
 
     def _on_card_settings_clicked(self, _btn, key):
-        self._set_selected_key(key)
         self._open_editor(key)
 
-    def _open_action_popover(self, button, key):
+    def _open_action_popover(self, parent, key):
         popover = Gtk.Popover()
         popover.add_css_class("gf-action-popover")
         popover.set_has_arrow(False)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        box.set_size_request(260, -1)
         current = ((self.cfg.get("bindings") or {}).get(key) or {}).get(
             "action", "none")
-        for action_id, label in ACTION_LABELS.items():
-            row = Gtk.Button()
-            row.add_css_class("flat")
-            row.add_css_class("gf-menu-item")
-            content = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            text = Gtk.Label(label=label, xalign=0)
-            text.set_hexpand(True)
-            content.append(text)
-            if action_id == current:
-                check = Gtk.Image.new_from_icon_name("object-select-symbolic")
-                check.add_css_class("accent")
-                content.append(check)
-            row.set_child(content)
-            row.connect(
-                "clicked", self._on_card_action_clicked,
-                popover, key, action_id)
-            box.append(row)
+
+        listbox = Gtk.ListBox()
+        listbox.add_css_class("gf-action-list")
+        listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+        headings = {}
+        current_row = None
+        for heading, actions in ACTION_GROUPS:
+            for index, action_id in enumerate(actions):
+                row = self._make_action_row(action_id, action_id == current)
+                row.gf_action = action_id
+                listbox.append(row)
+                if index == 0:
+                    headings[action_id] = heading
+                if action_id == current:
+                    current_row = row
+
+        def set_heading(row, _before):
+            heading = headings.get(row.gf_action)
+            if heading and row.get_header() is None:
+                label = Gtk.Label(label=heading, xalign=0)
+                label.add_css_class("gf-action-heading")
+                row.set_header(label)
+
+        listbox.set_header_func(set_heading)
+        listbox.connect(
+            "row-activated",
+            lambda _box, row: self._on_card_action_clicked(
+                popover, key, row.gf_action))
 
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_max_content_height(420)
+        scroll.set_max_content_height(400)
         scroll.set_propagate_natural_height(True)
-        scroll.set_child(box)
-        popover.set_child(scroll)
-        popover.set_parent(button)
+        scroll.set_child(listbox)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.set_size_request(270, -1)
+        box.append(scroll)
+        if current != "none":
+            box.append(self._make_popover_footer(popover, key))
+        popover.set_child(box)
+        popover.set_parent(parent)
         popover.connect("closed", self._on_action_popover_closed)
+        self._action_popover = popover
         popover.popup()
+        if current_row is not None:
+            current_row.grab_focus()
+
+    @staticmethod
+    def _make_action_row(action_id, selected):
+        content = Gtk.Box(spacing=12)
+        content.append(Gtk.Image.new_from_icon_name(ACTION_ICONS[action_id]))
+        text = Gtk.Label(label=ACTION_LABELS[action_id], xalign=0)
+        text.set_hexpand(True)
+        content.append(text)
+        if selected:
+            check = Gtk.Image.new_from_icon_name("object-select-symbolic")
+            check.add_css_class("accent")
+            content.append(check)
+        row = Gtk.ListBoxRow()
+        row.set_child(content)
+        return row
+
+    def _make_popover_footer(self, popover, key):
+        footer = Gtk.Box(spacing=6, homogeneous=True)
+        footer.add_css_class("gf-action-footer")
+        for icon_name, label, callback in (
+                ("media-playback-start-symbolic", "Test", self._test_gesture),
+                ("emblem-system-symbolic", "Tune", self._open_editor)):
+            button = icon_button(icon_name, label)
+            button.add_css_class("flat")
+
+            def clicked(_btn, callback=callback):
+                popover.popdown()
+                callback(key)
+
+            button.connect("clicked", clicked)
+            footer.append(button)
+        return footer
 
     def _on_action_popover_closed(self, popover):
-        if popover.get_parent() is not None:
-            popover.unparent()
+        if self._action_popover is popover:
+            self._action_popover = None
 
-    def _on_card_action_clicked(self, _btn, popover, key, action_id):
+        # Let the click that closed the popover finish before removing it.
+        def remove():
+            if popover.get_parent() is not None:
+                popover.unparent()
+            return False
+
+        GLib.idle_add(remove)
+
+    def _on_card_action_clicked(self, popover, key, action_id):
         popover.popdown()
-        self._set_selected_key(key)
         self._apply_action_choice(key, action_id)
 
     # -- live gesture feedback ---------------------------------------------
@@ -547,7 +648,7 @@ class GesturesMixin:
                 self._live_gesture_raw = None
                 self._live_dispatched = dispatched
                 self._clear_gesture_highlight()
-                self._set_live_label(None)
+            self._set_live_label(None)
             return
         if raw == getattr(self, "_live_gesture_raw", None) \
                 and dispatched == getattr(self, "_live_dispatched", None):
@@ -556,147 +657,105 @@ class GesturesMixin:
         self._live_dispatched = dispatched
         self._show_live_gesture(raw)
 
+    def _is_choosing_action(self):
+        """True while a menu or dialog is open on top of the map."""
+        return getattr(self, "_action_popover", None) is not None \
+            or self.get_visible_dialog() is not None
+
     def _show_live_gesture(self, raw):
         self._clear_gesture_highlight()
-        self._set_live_label(raw, active=True)
+        self._set_live_label(raw)
         key, _action = split_last_gesture(raw)
         if not key:
             return
         seg = gesture_segment(key)
         if (seg is not None and getattr(self, "view_stack", None) is not None
                 and self.view_stack.get_visible_child_name() == "gestures"
-                and getattr(self, "_current_segment", None) != seg):
+                and self._current_segment != seg
+                and not self._is_choosing_action()):
             self._set_segment(seg)
-        card = getattr(self, "_cards", {}).get(key)
-        if card is not None:
-            root = card.get("root")
-            if root is not None:
-                root.add_css_class("gf-card-active")
-                self._highlighted_card = root
-        row = getattr(self, "_row_combos", {}).get(key)
-        if row is not None:
-            row.add_css_class("accent")
-            self._highlighted_row = row
-        mark = getattr(self, "_row_marks", {}).get(key)
-        if mark is not None:
-            mark.set_visible(True)
-        self._highlighted_key = key
+        self._highlighted = []
+        for widgets, css_class in ((self._cards.get(key), "gf-card-active"),
+                                   (self._rows.get(key), "gf-row-active")):
+            if widgets is not None:
+                widgets["root"].add_css_class(css_class)
+                self._highlighted.append((widgets["root"], css_class))
+        self._preview_gesture(key)
         self._gesture_highlight_id = GLib.timeout_add(
             HIGHLIGHT_MS, self._clear_gesture_highlight_timeout)
 
-    def _set_live_label(self, raw, active=False):
-        label = getattr(self, "_live_label", None)
-        key = None
-        if raw:
-            key, _action = split_last_gesture(raw)
-            text = compact_gesture(raw)
-            if label is not None:
-                markup = (
-                    "Detected: <b>"
-                    f"{GLib.markup_escape_text(text)}"
-                    "</b>"
-                )
-                if hasattr(label, "set_markup"):
-                    label.set_markup(markup)
-                else:
-                    label.set_text(f"Detected: {text}")
+    def _set_live_label(self, raw):
+        key = split_last_gesture(raw)[0] if raw else None
+        if key:
+            text = sentence_case(compact_gesture(raw))
+            self._live_label.set_markup(
+                f"Detected: <b>{GLib.markup_escape_text(text)}</b>")
         else:
-            if label is not None:
-                label.set_text("Detected: —")
+            reachable = getattr(self, "_service_reachable", False)
+            self._live_label.set_text(LIVE_HINT if reachable else LIVE_OFFLINE)
         self._last_gesture_key = key
-        self._set_live_sensitive(bool(key))
-
-    def _set_live_sensitive(self, enabled):
-        for attr in ("_live_test_btn", "_live_settings_btn"):
-            btn = getattr(self, attr, None)
-            if btn is not None and hasattr(btn, "set_sensitive"):
-                btn.set_sensitive(enabled)
+        for button in (self._live_test_btn, self._live_settings_btn):
+            button.set_visible(bool(key))
+        self._toggle_class(self._live_banner, "gf-live-idle", not key)
+        self._toggle_class(self._live_banner, "gf-live-detected", bool(key))
 
     def _on_live_test_clicked(self, _btn=None):
-        key = getattr(self, "_last_gesture_key", None)
-        if key:
-            self._on_row_test_clicked(None, key)
+        if self._last_gesture_key:
+            self._test_gesture(self._last_gesture_key)
 
     def _on_live_settings_clicked(self, _btn=None):
-        key = getattr(self, "_last_gesture_key", None)
-        if key:
-            self._on_detail_clicked(None, key)
+        if self._last_gesture_key:
+            self._open_editor(self._last_gesture_key)
 
     def _clear_gesture_highlight_timeout(self):
         self._gesture_highlight_id = 0
-        self._clear_gesture_highlight(remove_timeout=False)
+        self._clear_gesture_highlight()
         return False
 
-    def _clear_gesture_highlight(self, remove_timeout=True):
-        if remove_timeout:
-            hid = getattr(self, "_gesture_highlight_id", 0)
-            if hid:
-                GLib.source_remove(hid)
-                self._gesture_highlight_id = 0
-        card = getattr(self, "_highlighted_card", None)
-        if card is not None:
-            card.remove_css_class("gf-card-active")
-            self._highlighted_card = None
-        row = getattr(self, "_highlighted_row", None)
-        if row is not None:
-            row.remove_css_class("accent")
-            self._highlighted_row = None
-        key = getattr(self, "_highlighted_key", None)
-        if key:
-            mark = getattr(self, "_row_marks", {}).get(key)
-            if mark is not None:
-                mark.set_visible(False)
-            self._highlighted_key = None
-        label = getattr(self, "_live_label", None)
-        if label is not None:
-            label.remove_css_class("accent")
-        return False
+    def _clear_gesture_highlight(self):
+        source_id = getattr(self, "_gesture_highlight_id", 0)
+        if source_id:
+            GLib.source_remove(source_id)
+            self._gesture_highlight_id = 0
+        for widget, css_class in getattr(self, "_highlighted", []):
+            widget.remove_css_class(css_class)
+        self._highlighted = []
 
-    # -- binding save / editor ---------------------------------------------
+    # -- saving -------------------------------------------------------------
 
     def _save_binding(self, key, binding):
-        bindings = dict(self.cfg.get("bindings") or {})
+        cfg = copy.deepcopy(self.cfg)
+        bindings = cfg.setdefault("bindings", {})
+        gesture = sentence_case(gesture_key_label(key))
         if not binding or binding.get("action") in (None, "none"):
             bindings.pop(key, None)
+            message = f"{gesture} cleared"
         else:
             bindings[key] = binding
-        self.cfg["bindings"] = bindings
-
-        def reload_finished(reloaded, reason):
-            if reloaded:
-                self._toast(
-                    f"Saved: {gesture_key_label(key)} → "
-                    f"{binding_summary(binding)} (sent to service)")
-            else:
-                self._toast(
-                    f"Saved but could not send to service "
-                    f"({gesture_key_label(key)}). Reason: {reason}")
-
-        saved = self._save(reload_finished)
-        self._refresh_cells()
-        return saved
+            message = f"{gesture} → {binding_title(binding)}"
+        return self._commit_config(cfg, message)
 
     def _open_editor(self, key, provisional=None):
-        self._set_selected_key(key)
-        bindings = self.cfg.get("bindings") or {}
-        current = provisional if provisional is not None else \
-            dict(bindings.get(key) or {"action": "none"})
-        dlg = ActionEditor(self, key, current)
-        if dlg.run():
-            binding = dlg.result_binding()
-            dlg.destroy()
-            self._save_binding(key, binding)
-            return True
-        dlg.destroy()
-        self._refresh_cells()
-        return False
+        saved = (self.cfg.get("bindings") or {}).get(key)
+        current = provisional or saved or {"action": "none"}
+        ActionEditor(
+            self, key, current,
+            lambda binding: self._save_binding(key, binding)).present(self)
 
-    def _on_detail_clicked(self, _btn, key):
-        self._set_selected_key(key)
-        self._open_editor(key)
+    def _on_reverse(self):
+        seg = self._current_segment
+        cfg = copy.deepcopy(self.cfg)
+        cfg["bindings"] = reversed_bindings(cfg.get("bindings") or {}, seg)
+        if cfg["bindings"] == self.cfg.get("bindings"):
+            self._toast("Nothing to reverse here")
+            return
+        what = "Corners swapped left to right" if seg == "corners" \
+            else f"{seg}-finger directions reversed"
+        self._commit_config(cfg, what)
 
-    def _on_row_test_clicked(self, _btn, key):
-        self._set_selected_key(key)
+    # -- testing ------------------------------------------------------------
+
+    def _test_gesture(self, key):
         binding = (self.cfg.get("bindings") or {}).get(key) or {}
         action = binding.get("action", "none")
         if action in ("window_close", "command"):
@@ -705,35 +764,27 @@ class GesturesMixin:
         self._perform_test_gesture(key)
 
     def _perform_test_gesture(self, key):
-        self._set_selected_key(key)
+        gesture = gesture_key_label(key)
 
         def finished(result, reason):
             if result is True:
-                self._toast(
-                    f"Test gesture sent: {gesture_key_label(key)}")
+                self._toast(f"Tested {gesture}")
             elif result is False:
                 self._toast(
-                    f"Test rejected ({gesture_key_label(key)}): service "
-                    "did not accept it (gestures may be disabled, unassigned "
-                    "or another gesture may be in progress)")
+                    f"Could not test {gesture}. Check that it is assigned, "
+                    "gestures are on and your fingers are off the touchpad.")
             else:
-                self._toast(
-                    f"Could not send test gesture ({gesture_key_label(key)}). "
-                    f"Reason: {reason}")
+                self._toast(f"Could not test {gesture}. {reason}")
 
         self._dbus_test_async(key, finished)
 
     def _confirm_side_effect_test(self, key, action, binding):
         if action == "window_close":
-            detail = "will close the focused window"
+            detail = "This closes the focused window, which is GestureFlow."
         else:
-            detail = (
-                "will run this command: "
-                f"{binding.get('command', '')}")
+            detail = f"This runs the command:\n{binding.get('command', '')}"
         dlg = Adw.AlertDialog(
-            heading="Run test gesture?",
-            body=f"This test {detail} ({gesture_key_label(key)}).",
-        )
+            heading=f"Test {gesture_key_label(key)}?", body=detail)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("run", "Run Test")
         dlg.set_response_appearance("run", Adw.ResponseAppearance.SUGGESTED)
@@ -746,71 +797,3 @@ class GesturesMixin:
 
         dlg.connect("response", on_response)
         dlg.present(self)
-
-    def _on_row_combo_changed(self, row, _param, key):
-        if getattr(self, "_refreshing", False):
-            return
-        self._set_selected_key(key)
-        idx = row.get_selected()
-        if idx == INVALID_INDEX or idx >= len(ACTION_KEYS):
-            return
-        action = ACTION_KEYS[idx]
-        self._apply_action_choice(key, action)
-
-    def _swap_pairs(self, pairs, msg="Directions reversed"):
-        bindings = dict(self.cfg.get("bindings") or {})
-        for a, b in pairs:
-            va, vb = bindings.pop(a, None), bindings.pop(b, None)
-            if va is not None:
-                bindings[b] = va
-            if vb is not None:
-                bindings[a] = vb
-        self.cfg["bindings"] = bindings
-
-        def reload_finished(reloaded, reason):
-            status = (
-                "sent to service" if reloaded
-                else f"could not send to service: {reason}"
-            )
-            self._toast(f"{msg} ({status})")
-
-        saved = self._save(reload_finished)
-        self._refresh_cells()
-        if not saved:
-            return
-
-    def _swap_pair(self, a, b):
-        self._swap_pairs([(a, b)], f"Directions reversed: {a} ↔ {b}")
-
-    def _on_swap_clicked(self, _btn, fingers):
-        self._swap_row(fingers)
-
-    def _swap_row(self, fingers):
-        """Swap left<->right, up<->down and pinch in<->out bindings."""
-        bindings = dict(self.cfg.get("bindings") or {})
-        pairs = [
-            (f"swipe_{fingers}_left", f"swipe_{fingers}_right"),
-            (f"swipe_{fingers}_up", f"swipe_{fingers}_down"),
-            (f"pinch_{fingers}_in", f"pinch_{fingers}_out"),
-        ]
-        for a, b in pairs:
-            va, vb = bindings.pop(a, None), bindings.pop(b, None)
-            if va is not None:
-                bindings[b] = va
-            if vb is not None:
-                bindings[a] = vb
-        self.cfg["bindings"] = bindings
-
-        def reload_finished(reloaded, reason):
-            status = (
-                "sent to service" if reloaded
-                else f"could not send to service: {reason}")
-            right = binding_summary(bindings.get(f"swipe_{fingers}_right"))
-            self._toast(
-                f"{fingers}-finger directions reversed "
-                f"(right: {right}) ({status})")
-
-        if not self._save(reload_finished):
-            self._refresh_cells()
-            return
-        self._refresh_cells()
