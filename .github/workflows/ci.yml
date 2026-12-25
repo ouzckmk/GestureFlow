@@ -52,11 +52,15 @@ jobs:
       - name: Install GTK runtime for system Python
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb dbus
       - name: GUI import tests with system Python
         run: |
           /usr/bin/python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw"
           /usr/bin/python3 -m unittest tests.test_gui_imports -v
+      - name: Settings window tests on a virtual display
+        env:
+          GSK_RENDERER: cairo
+        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest tests.test_gui_window -v
 
   package-smoke-test:
     name: Package smoke tests

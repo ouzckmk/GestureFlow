@@ -21,7 +21,7 @@
 <details>
 <summary>Watch 10-second demo</summary>
 
-![10-second demo: switching finger tabs, testing a gesture, then Detection and Service tabs](docs/assets/demo.webp)
+![10-second demo: a detected gesture lights up on the touchpad map, then an action is tuned, followed by the Detection and Service tabs](docs/assets/demo.webp)
 
 </details>
 
@@ -41,6 +41,8 @@
 - Volume and brightness follow your fingers smoothly; swipe back
   mid-gesture to reverse without lifting
 - Precise stepping for app/workspace switching, adjustable per gesture
+- Touchpad map that shows each gesture you make as it is detected
+- Undo for gesture and detection changes, plus profile import, export and reset
 - Response presets (Very Fast / Normal / Slow)
 - Window and workspace shortcuts match your desktop (COSMIC, GNOME or
   KDE Plasma), detected automatically
@@ -69,10 +71,11 @@ off) if gestures conflict with native desktop gestures.
 
 Shortcut actions emit Linux evdev key codes using **US QWERTY physical
 key positions**; they are not translated from characters through the
-active XKB keyboard layout. The Capture button can therefore record a
-symbol that replays differently on Turkish F/Q and other non-US layouts.
-Use the key name for the physical position expected by the desktop
-shortcut. XKB-aware translation is not currently implemented.
+active XKB keyboard layout. **Record** in the shortcut editor takes care
+of this: it saves the physical key you press, so the shortcut works on
+Turkish Q/F and other layouts even if the saved name looks different
+(on Turkish Q, for example, `ş` is saved as `semicolon`). If you type a
+shortcut instead, use the US QWERTY name of the key.
 
 ## Install
 
@@ -216,6 +219,7 @@ and back in.
 ```bash
 (cd rust-daemon && cargo test --release && cargo build --release)
 python3 -m unittest tests.test_config_models tests.test_gui_imports tests.test_systemd_units -v
+dbus-run-session -- xvfb-run -a python3 -m unittest tests.test_gui_window -v   # needs xvfb
 python3 tests/test_e2e.py    # synthetic-touchpad end-to-end test
 ```
 

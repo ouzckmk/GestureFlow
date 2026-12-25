@@ -37,14 +37,6 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         src = self._read("gestureflow/gui/app.py")
         self.assertIn("self.props.active_window", src)
 
-    def test_capture_window_held_and_prompt_in_content(self):
-        src = self._read("gestureflow/gui/editor.py")
-        self.assertIn("self._capture_window = dlg", src)
-        self.assertIn("self._capture_window = None", src)
-        self.assertIn("Capture Shortcut", src)
-        self.assertIn("toolbar.set_content(prompt)", src)
-        self.assertNotIn("lst.show()", src)
-
     def test_shortcut_editor_documents_keyboard_layout_mapping(self):
         editor = self._read("gestureflow/gui/editor.py")
         readme = self._read("README.md")
@@ -68,7 +60,7 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("run_in_background(self._fetch_service_status", service)
         self.assertIn("self._dispatch_background_pair(check_status", window)
         self.assertIn("self._dispatch_background_pair(call", window)
-        self.assertIn("_check_daemon_async", editor)
+        self.assertIn("_dbus_status_async", editor)
         for source in (gestures, settings, editor):
             self.assertNotIn("_service_reason()", source)
 
@@ -76,37 +68,6 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         readme = self._read("README.md")
 
         self.assertIn("tests.test_config_models tests.test_gui_imports tests.test_systemd_units", readme)
-
-    def test_segmented_header_menu_and_disabled_banner_wiring(self):
-        window_src = self._read("gestureflow/gui/window.py")
-        common_src = self._read("gestureflow/gui/common.py")
-
-        self.assertIn('("gestures", "Gestures")', window_src)
-        self.assertIn('("detection", "Detection")', window_src)
-        self.assertIn('("service", "Service")', window_src)
-        self.assertIn("header.set_title_widget(nav_box)", window_src)
-        self.assertIn("segment_box(", window_src)
-        self.assertIn("_build_menu_popover", window_src)
-        self.assertIn('label="Gestures enabled"', window_src)
-        self.assertIn("open-menu-symbolic", window_src)
-        self.assertIn('"Reload Service"', window_src)
-        self.assertIn('"Import Profile…"', window_src)
-        self.assertIn('"Export Profile…"', window_src)
-        self.assertIn("reload", window_src)
-        self.assertIn("import-profile", window_src)
-        self.assertIn("export-profile", window_src)
-        self.assertNotIn('label="Enabled"', window_src)
-
-        self.assertIn("self.disabled_banner.set_title(\"Gestures disabled\")", window_src)
-        self.assertIn("self.disabled_banner.set_button_label(\"Enable\")", window_src)
-        self.assertIn("toolbar.add_top_bar(self.disabled_banner)", window_src)
-        self.assertIn("_update_disabled_banner", window_src)
-        self.assertIn("_on_disabled_banner_clicked", window_src)
-
-        # Equal-width segmented control helper shared by header and selector.
-        self.assertIn("def segment_box", common_src)
-        self.assertIn("homogeneous=True", common_src)
-        self.assertIn("set_group(prev)", common_src)
 
     def test_theme_aware_css_only_uses_libadwaita_named_colors(self):
         import re
@@ -134,39 +95,6 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("def install_theme_css", common_src)
         self.assertIn("install_theme_css()", window_src)
 
-    def test_health_banner_and_grab_switch_wiring(self):
-        window_src = self._read("gestureflow/gui/window.py")
-        self.assertIn("Adw.Banner", window_src)
-        self.assertIn("set_revealed(False)", window_src)
-        self.assertIn('grp.getgrnam("input")', window_src)
-        self.assertIn("/dev/uinput", window_src)
-        self.assertIn("Copy Command", window_src)
-        self.assertIn("Start Service", window_src)
-        self.assertIn("usermod -aG input", window_src)
-        self.assertIn("get_clipboard().set(", window_src)
-        self.assertNotIn(".set_text(", window_src)
-        self.assertIn("Gio.Subprocess.new", window_src)
-
-        settings_src = self._read("gestureflow/gui/tabs_settings.py")
-        self.assertIn("Exclusive Touchpad Grab", settings_src)
-        self.assertIn('device["grab"]', settings_src)
-        self.assertIn("Adw.SwitchRow", settings_src)
-
-        service_src = self._read("gestureflow/gui/tabs_service.py")
-        self.assertIn("Last Gesture", service_src)
-        self.assertIn("last_gesture", service_src)
-
-        self.assertIn("_udev_fix_command", window_src)
-        self.assertIn("_packaged_udev_rule", window_src)
-
-        gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
-        self.assertIn("Adw.AlertDialog", gestures_src)
-        self.assertIn('heading="Run test gesture?"', gestures_src)
-        self.assertNotIn("title=\"Run test gesture", gestures_src)
-        self.assertIn("Run Test", gestures_src)
-        self.assertIn("result is False", gestures_src)
-        self.assertIn("preserved_extras", gestures_src)
-
     def test_ci_runs_gui_imports_with_system_gtk_runtime(self):
         workflow = self._read(".github/workflows/ci.yml")
 
@@ -177,93 +105,6 @@ class Gtk4SourceRegressionTest(unittest.TestCase):
         self.assertIn("/usr/bin/python3 -c \"import gi;", workflow)
         self.assertIn("/usr/bin/python3 -m unittest tests.test_gui_imports", workflow)
 
-    def test_live_gesture_feedback_and_fast_polling_wiring(self):
-        window_src = self._read("gestureflow/gui/window.py")
-        service_src = self._read("gestureflow/gui/tabs_service.py")
-        gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
-
-        self.assertIn("LIVE_POLL_MS", window_src)
-        self.assertIn("_poll_live_gesture", window_src)
-        self.assertIn("_live_poll_cb", window_src)
-        self.assertIn("_fetch_live_status", window_src)
-        self.assertIn("_handle_live_gesture_status", service_src)
-        self.assertIn("_handle_live_gesture_status", gestures_src)
-        self.assertIn("Detected: <b>", gestures_src)
-        self.assertIn("compact_gesture", gestures_src)
-        self.assertIn("_set_live_sensitive", gestures_src)
-        self.assertIn("_last_gesture_key", gestures_src)
-        self.assertIn("_live_test_btn", gestures_src)
-        self.assertIn("_live_settings_btn", gestures_src)
-        self.assertIn('"Test"', gestures_src)
-        self.assertIn('"Tune"', gestures_src)
-        self.assertIn("self._on_row_test_clicked(None, key)", gestures_src)
-        self.assertIn("self._on_detail_clicked(None, key)", gestures_src)
-        self.assertIn("set_opacity(0.55", gestures_src)
-        for icon in ("go-previous-symbolic", "go-next-symbolic", "go-up-symbolic",
-                     "go-down-symbolic", "zoom-in-symbolic", "zoom-out-symbolic"):
-            self.assertIn(icon, gestures_src)
-
-    def test_gestures_wide_map_cards_pad_and_narrow_fallback(self):
-        window_src = self._read("gestureflow/gui/window.py")
-        gestures_src = self._read("gestureflow/gui/tabs_gestures.py")
-
-        # Finger-count selector and wide map are built from shared helpers.
-        self.assertIn('(n, f"{n} fingers")', gestures_src)
-        self.assertIn('("corners", "Corners")', gestures_src)
-        self.assertIn("self._build_wide_grid(seg)", gestures_src)
-        self.assertIn("grid.set_column_homogeneous(True)", gestures_src)
-        self.assertIn("self._make_card(key, caption)", gestures_src)
-        self.assertIn("self._make_pad(seg)", gestures_src)
-
-        # Unassigned cards are dashed "+ Assign"; gear opens settings directly.
-        self.assertIn("gf-card-unassigned", gestures_src)
-        self.assertIn("gf-card-settings", gestures_src)
-        self.assertIn("_make_card", gestures_src)
-        self.assertIn('"+ Assign ▾"', gestures_src)
-        self.assertIn("_open_action_popover", gestures_src)
-        self.assertIn("_on_card_settings_clicked", gestures_src)
-        self.assertIn("self._open_editor(key)", gestures_src)
-
-        # Touch/tap card lives inside the center touchpad with finger dots.
-        self.assertIn("gf-dot", gestures_src)
-        self.assertIn('f"tap_{n}"', gestures_src)
-        self.assertIn("gf-pad", gestures_src)
-
-        # Narrow fallback reuses the existing PreferencesPage list view.
-        self.assertIn("Adw.PreferencesPage()", gestures_src)
-        self.assertIn('add_named(wide_scroll, "wide")', gestures_src)
-        self.assertIn('add_named(narrow_page, "narrow")', gestures_src)
-        self.assertIn("self._build_finger_group(n)", gestures_src)
-        self.assertIn("self._build_corners_group()", gestures_src)
-        self.assertIn("Reverse Directions", gestures_src)
-        self.assertIn("_on_global_swap", gestures_src)
-
-        self.assertIn("NARROW_WIDTH = 640", window_src)
-        self.assertIn("LAYOUT_WATCH_MS = 150", window_src)
-        self.assertIn("_layout_watch_cb", window_src)
-        self.assertIn("_update_responsive_layout", window_src)
-        self.assertIn('target = "narrow" if width < NARROW_WIDTH else "wide"',
-                      window_src)
-        self.assertIn("set_visible_child_name(target)", window_src)
-
-    def test_detection_advanced_collapsible_and_service_actions(self):
-        settings_src = self._read("gestureflow/gui/tabs_settings.py")
-        service_src = self._read("gestureflow/gui/tabs_service.py")
-
-        self.assertIn("Adw.ExpanderRow", settings_src)
-        self.assertIn('title="Advanced"', settings_src)
-        self.assertIn("_refresh_advanced", settings_src)
-
-        self.assertIn("Adw.ExpanderRow", service_src)
-        self.assertIn('"Running"', service_src)
-        self.assertIn('"Problem"', service_src)
-        self.assertIn('label="Restart"', service_src)
-        self.assertIn('label="Copy Logs"', service_src)
-        self.assertIn('"systemctl", "--user", "restart"', service_src)
-        self.assertIn('"journalctl", "--user", "-u"', service_src)
-        self.assertIn("run_in_background(restart", service_src)
-        self.assertIn("run_in_background(read_logs", service_src)
-        self.assertIn("get_clipboard().set(text)", service_src)
 
 
 @unittest.skipUnless(Gtk is not None, "GTK4/Adw/pygobject unavailable")
@@ -357,7 +198,7 @@ class GuiImportTest(unittest.TestCase):
             compact_gesture("tap_2 -> none"),
             "2-finger tap → Unassigned")
         self.assertEqual(compact_gesture(None), "-")
-        self.assertEqual(short_action_label("none"), "+ Assign")
+        self.assertEqual(short_action_label("none"), "Assign")
         self.assertEqual(short_action_label("volume_up"), "Volume up")
         self.assertEqual(
             short_action_label("app_launcher"), "App launcher")
@@ -377,7 +218,7 @@ class GuiImportTest(unittest.TestCase):
             self.assertEqual(len(specs), 6)
             self.assertEqual(len(keys), 7)
             self.assertEqual(keys[-1], f"tap_{n}")
-            positions = {key: (col, row) for key, _cap, col, row in specs}
+            positions = {key: (col, row) for key, col, row in specs}
             self.assertEqual(positions[f"swipe_{n}_up"], (1, 0))
             self.assertEqual(positions[f"swipe_{n}_left"], (0, 1))
             self.assertEqual(positions[f"swipe_{n}_right"], (2, 1))
@@ -393,7 +234,7 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(len(corner_specs), 4)
         self.assertEqual(len(corner_keys), 4)
         positions = {
-            key: (col, row) for key, _cap, col, row in corner_specs}
+            key: (col, row) for key, col, row in corner_specs}
         self.assertEqual(positions["cornerdbl_top_left"], (0, 0))
         self.assertEqual(positions["cornerdbl_top_right"], (2, 0))
         self.assertEqual(positions["cornerdbl_bottom_left"], (0, 2))
@@ -401,219 +242,13 @@ class GuiImportTest(unittest.TestCase):
         for key in corner_keys:
             self.assertEqual(gesture_segment(key), "corners")
 
-    def test_binding_notes_show_only_non_default_tuning(self):
-        from gestureflow.gui.tabs_gestures import binding_notes
-
-        self.assertEqual(binding_notes({"action": "volume_up", "repeat": True}), "")
-        self.assertEqual(binding_notes({"action": "window_close"}), "")
-        self.assertEqual(
-            binding_notes({"action": "window_close", "repeat": True}),
-            "Repeat")
-        self.assertEqual(
-            binding_notes({"action": "volume_up", "repeat": True, "gain": 2.0}),
-            "gain 2.0×")
-        self.assertEqual(
-            binding_notes({"action": "volume_up", "repeat": False}),
-            "Repeat off")
-        self.assertEqual(
-            binding_notes({"action": "app_next", "repeat": True,
-                           "step_mode": "step", "step_px": 260}),
-            "")
-        self.assertEqual(
-            binding_notes({"action": "app_next", "repeat": True,
-                           "step_mode": "once"}),
-            "Once")
-        self.assertEqual(
-            binding_notes({"action": "command", "command": "notify-send hi"}),
-            "notify-send hi")
-        self.assertEqual(
-            binding_notes({"action": "volume_up", "repeat": True,
-                           "repeat_ms": 80, "step_mode": "step", "step_px": 240}),
-            "repeat 80 ms • Step 240")
-
-    def test_live_gesture_status_highlights_and_detects_repeats(self):
-        import re
-
-        from gestureflow.gui.tabs_gestures import GesturesMixin
-
-        class FakeLabel:
-            def __init__(self):
-                self.text = ""
-                self.markup = ""
-                self.classes = set()
-
-            def set_text(self, text):
-                self.text = text
-                self.markup = ""
-
-            def set_markup(self, markup):
-                self.markup = markup
-                self.text = re.sub(r"<[^>]+>", "", markup)
-
-            def add_css_class(self, name):
-                self.classes.add(name)
-
-            def remove_css_class(self, name):
-                self.classes.discard(name)
-
-        class FakeRow:
-            def __init__(self):
-                self.classes = set()
-
-            def add_css_class(self, name):
-                self.classes.add(name)
-
-            def remove_css_class(self, name):
-                self.classes.discard(name)
-
-        class FakeMark:
-            def __init__(self):
-                self.visible = False
-
-            def set_visible(self, visible):
-                self.visible = visible
-
-        class FakeButton:
-            def __init__(self):
-                self.sensitive = False
-
-            def set_sensitive(self, sensitive):
-                self.sensitive = sensitive
-
-        win = GesturesMixin.__new__(GesturesMixin)
-        win._live_label = FakeLabel()
-        win._live_test_btn = FakeButton()
-        win._live_settings_btn = FakeButton()
-        row = FakeRow()
-        card = FakeRow()
-        mark = FakeMark()
-        win._row_combos = {"swipe_4_right": row}
-        win._row_marks = {"swipe_4_right": mark}
-        win._cards = {"swipe_4_right": {"root": card}}
-
-        win._handle_live_gesture_status(
-            {"last_gesture": "swipe_4_right -> volume_up", "dispatched": 1})
-        self.assertEqual(
-            win._live_label.text,
-            "Detected: 4-finger swipe right → Volume up")
-        self.assertIn(
-            "<b>4-finger swipe right → Volume up</b>", win._live_label.markup)
-        self.assertEqual(win._last_gesture_key, "swipe_4_right")
-        self.assertTrue(win._live_test_btn.sensitive)
-        self.assertTrue(win._live_settings_btn.sensitive)
-        self.assertNotIn("accent", row.classes)
-        self.assertNotIn("gf-card-active", card.classes)
-        self.assertFalse(mark.visible)
-
-        # Same gesture again: dispatched changed, so highlight again.
-        win._handle_live_gesture_status(
-            {"last_gesture": "swipe_4_right -> volume_up", "dispatched": 2})
-        self.assertEqual(
-            win._live_label.text,
-            "Detected: 4-finger swipe right → Volume up")
-        self.assertIn("accent", row.classes)
-        self.assertIn("gf-card-active", card.classes)
-        self.assertTrue(mark.visible)
-        timer_id = win._gesture_highlight_id
-        self.assertTrue(timer_id)
-
-        # Repeated status with no change must not schedule another timer.
-        win._handle_live_gesture_status(
-            {"last_gesture": "swipe_4_right -> volume_up", "dispatched": 2})
-        self.assertEqual(win._gesture_highlight_id, timer_id)
-        self.assertIn("accent", row.classes)
-
-        # Service loss clears the highlight, label and pending timeout.
-        win._handle_live_gesture_status(
-            {"last_gesture": None, "dispatched": None})
-        self.assertEqual(win._live_label.text, "Detected: —")
-        self.assertEqual(win._last_gesture_key, None)
-        self.assertFalse(win._live_test_btn.sensitive)
-        self.assertFalse(win._live_settings_btn.sensitive)
-        self.assertNotIn("accent", row.classes)
-        self.assertNotIn("gf-card-active", card.classes)
-        self.assertFalse(mark.visible)
-        self.assertFalse(win._gesture_highlight_id)
-
-    def test_live_banner_and_card_settings_act_on_target_gesture(self):
-        from gestureflow.gui.tabs_gestures import GesturesMixin
-
-        win = GesturesMixin.__new__(GesturesMixin)
-        calls = []
-        win._set_selected_key = lambda key: calls.append(("select", key))
-        win._open_editor = lambda key: calls.append(("editor", key))
-        win._on_row_test_clicked = lambda _btn, key: calls.append(("test", key))
-        win._on_detail_clicked = lambda _btn, key: calls.append(("detail", key))
-
-        win._on_card_settings_clicked(None, "swipe_3_left")
-        self.assertEqual(calls, [("select", "swipe_3_left"),
-                                 ("editor", "swipe_3_left")])
-
-        calls.clear()
-        win._last_gesture_key = "tap_4"
-        win._on_live_test_clicked(None)
-        win._on_live_settings_clicked(None)
-        self.assertEqual(calls, [("test", "tap_4"), ("detail", "tap_4")])
-
-        calls.clear()
-        win._last_gesture_key = None
-        win._on_live_test_clicked(None)
-        win._on_live_settings_clicked(None)
-        self.assertEqual(calls, [])
-
-        class FakePopover:
-            def __init__(self):
-                self.popped = False
-
-            def popdown(self):
-                self.popped = True
-
-        popover = FakePopover()
-        win._apply_action_choice = lambda key, action: calls.append(
-            ("apply", key, action))
-        win._on_card_action_clicked(
-            None, popover, "swipe_5_right", "mute")
-        self.assertTrue(popover.popped)
-        self.assertEqual(
-            calls, [("select", "swipe_5_right"), ("apply", "swipe_5_right", "mute")])
-
-    def test_detection_advanced_helpers(self):
-        from gestureflow.gui.common import PRESETS
-        from gestureflow.gui.tabs_settings import _format_threshold, preset_subtitle
-
-        self.assertEqual(
-            preset_subtitle(PRESETS["normal"]), PRESETS["normal"]["desc"])
-        self.assertNotIn("threshold", preset_subtitle(PRESETS["normal"]))
-        self.assertEqual(_format_threshold(95, "px"), "95 px")
-        self.assertEqual(_format_threshold(8, "ms"), "8 ms")
-        self.assertEqual(_format_threshold(0.06, ""), "0.06")
-        self.assertEqual(_format_threshold(None, "px"), "-")
-
-    def test_human_gesture_format(self):
-        from gestureflow.gui.tabs_service import _human_gesture
-
-        self.assertEqual(_human_gesture(None), "-")
-        self.assertEqual(_human_gesture(""), "-")
-        self.assertEqual(
-            _human_gesture("swipe_4_right -> volume_up"),
-            "4-finger swipe right → Volume up")
-        self.assertEqual(
-            _human_gesture("pinch_3_in -> brightness_down"),
-            "3-finger pinch in → Brightness down")
-        self.assertEqual(
-            _human_gesture("tap_2 -> none"),
-            "2-finger tap → Unassigned")
-        self.assertEqual(
-            _human_gesture("cornerdbl_top_left -> window_close"),
-            "top-left corner double-tap → Close window")
-
     def test_udev_fix_command_installs_rule_and_restarts_service(self):
-        from gestureflow.gui.window import _packaged_udev_rule, _udev_fix_command
+        from gestureflow.gui.health import packaged_udev_rule, udev_fix_command
 
-        rule = _packaged_udev_rule()
+        rule = packaged_udev_rule()
         self.assertIsNotNone(rule)
         self.assertTrue(rule.endswith("99-gestureflow.rules"))
-        cmd = _udev_fix_command(rule)
+        cmd = udev_fix_command(rule)
         self.assertIn("sudo install -m 644", cmd)
         self.assertIn("/etc/udev/rules.d/99-gestureflow.rules", cmd)
         self.assertIn("/etc/modules-load.d/gestureflow.conf", cmd)
@@ -622,9 +257,9 @@ class GuiImportTest(unittest.TestCase):
         self.assertIn("udevadm trigger", cmd)
         self.assertIn("systemctl --user restart gestureflow.service", cmd)
 
-        spaced = _udev_fix_command("/tmp/rule with space")
+        spaced = udev_fix_command("/tmp/rule with space")
         self.assertIn("'/tmp/rule with space'", spaced)
-        fallback = _udev_fix_command(None)
+        fallback = udev_fix_command(None)
         self.assertNotIn("install -m 644", fallback)
         self.assertIn("/etc/modules-load.d/gestureflow.conf", fallback)
         self.assertIn("udevadm control --reload-rules", fallback)
@@ -640,15 +275,15 @@ class GuiImportTest(unittest.TestCase):
             "tap_4": {"action": "mute"}}}
         needs, summary = _import_plan(current, new)
         self.assertTrue(needs)
-        self.assertIn("Binding to remove (1): tap_2", summary)
-        self.assertIn("Binding to add (1): tap_4", summary)
-        self.assertIn("Binding to change (1): tap_3", summary)
-        self.assertIn("rm -rf /tmp/x", summary)
+        self.assertIn("Removes 1: 2-finger tap", summary)
+        self.assertIn("Adds 1: 4-finger tap", summary)
+        self.assertIn("Changes 1: 3-finger tap", summary)
+        self.assertIn("3-finger tap: rm -rf /tmp/x", summary)
 
         plain = {"bindings": {"tap_2": {"action": "none"}}}
         needs, summary = _import_plan(plain, plain)
         self.assertFalse(needs)
-        self.assertEqual(summary, "No binding changes.")
+        self.assertEqual(summary, "This profile changes nothing.")
 
     def test_preserved_extras_rules(self):
         from gestureflow.gui.common import preserved_extras
@@ -663,190 +298,196 @@ class GuiImportTest(unittest.TestCase):
         self.assertEqual(same["step_px"], 260)
         # Changed to a discrete action: clean one-shot, nothing carried.
         self.assertEqual(preserved_extras(old, "window_close"), {})
+        # App switching starts step by step, like the default bindings.
+        self.assertEqual(
+            preserved_extras({"action": "mute"}, "app_next"),
+            {"repeat": True, "step_mode": "step", "step_px": 260})
         # Changed to another continuous action: repeat only, no gain/step.
         self.assertEqual(
             preserved_extras(old, "brightness_down"), {"repeat": True})
 
-    def test_quick_combo_change_to_window_close_is_one_shot(self):
-        from gestureflow.gui.tabs_gestures import ACTION_KEYS, GesturesMixin
+    def test_every_action_is_in_the_menu_once_with_an_icon(self):
+        from gestureflow.gui.common import (
+            ACTION_GROUPS,
+            ACTION_ICONS,
+            ACTION_LABELS,
+        )
 
-        win = GesturesMixin.__new__(GesturesMixin)
-        win.cfg = {"bindings": {"swipe_4_right": {
-            "action": "volume_up", "repeat": True, "gain": 2.0,
-            "repeat_ms": 80, "step_mode": "step", "step_px": 260}}}
-        win._save = lambda _callback=None: True
-        win._refresh_cells = lambda: None
-        win._set_selected_key = lambda _key: None
-        win._toast = lambda _msg: None
+        listed = [a for _heading, actions in ACTION_GROUPS for a in actions]
+        self.assertEqual(sorted(listed), sorted(ACTION_LABELS))
+        self.assertEqual(set(ACTION_ICONS), set(ACTION_LABELS))
 
-        class FakeRow:
-            def __init__(self, action):
-                self._idx = ACTION_KEYS.index(action)
+    def test_binding_titles_name_the_target(self):
+        from gestureflow.gui.common import binding_title
 
-            def get_selected(self):
-                return self._idx
-
-        win._on_row_combo_changed(
-            FakeRow("window_close"), None, "swipe_4_right")
+        self.assertEqual(binding_title(None), "Assign")
         self.assertEqual(
-            win.cfg["bindings"]["swipe_4_right"], {"action": "window_close"})
-
-        win.cfg["bindings"]["swipe_4_right"] = {
-            "action": "volume_up", "repeat": True, "gain": 2.0}
-        win._on_row_combo_changed(
-            FakeRow("volume_down"), None, "swipe_4_right")
+            binding_title({"action": "launch", "app_id": "x.desktop",
+                           "app_name": "Files"}), "Open Files")
         self.assertEqual(
-            win.cfg["bindings"]["swipe_4_right"],
-            {"action": "volume_down", "repeat": True})
+            binding_title({"action": "shortcut", "shortcut": "Super+T"}),
+            "Super+T")
+        self.assertEqual(
+            binding_title({"action": "workspace_goto", "workspace": 3}),
+            "Go to workspace 3")
 
-    def test_editor_action_change_resets_fine_tuning(self):
-        from gestureflow.gui.common import ACTION_LABELS
-        from gestureflow.gui.editor import ActionEditor
+    def test_trigger_mode_matches_daemon_gate(self):
+        """Mirrors gate_decision() in rust-daemon/src/main.rs."""
+        from gestureflow.gui.common import trigger_fields, trigger_mode
 
-        class FakeCombo:
-            def __init__(self, action):
-                self._idx = list(ACTION_LABELS).index(action)
+        cases = (
+            ({"action": "workspace_next"}, "once"),
+            ({"action": "workspace_next", "step_mode": "step"}, "once"),
+            ({"action": "workspace_next", "repeat": True}, "continuous"),
+            ({"action": "volume_up"}, "continuous"),
+            ({"action": "app_next"}, "continuous"),
+            ({"action": "volume_up", "repeat": True, "step_mode": "once"},
+             "once"),
+            ({"action": "app_next", "step_mode": "step"}, "step"),
+        )
+        for binding, mode in cases:
+            self.assertEqual(trigger_mode(binding), mode, binding)
+        for action in ("volume_up", "app_next", "window_close"):
+            for mode in ("once", "step", "continuous"):
+                binding = {"action": action, **trigger_fields(action, mode)}
+                self.assertEqual(trigger_mode(binding), mode, binding)
 
-            def get_selected(self):
-                return self._idx
+    def test_binding_notes_show_only_non_default_tuning(self):
+        from gestureflow.gui.tabs_gestures import binding_notes
 
-        class FakeWidget:
-            def __init__(self, value=0.0):
-                self.value = value
-                self.active = bool(value)
-                self.subtitle = ""
+        for binding, expected in (
+                (None, ""),
+                ({"action": "volume_up", "repeat": True}, ""),
+                ({"action": "volume_up"}, ""),
+                ({"action": "window_close"}, ""),
+                ({"action": "window_close", "repeat": True},
+                 "Repeats while swiping"),
+                ({"action": "volume_up", "repeat": True, "gain": 2.0},
+                 "2× speed"),
+                ({"action": "app_next", "repeat": True,
+                  "step_mode": "step", "step_px": 260}, ""),
+                ({"action": "app_next", "repeat": True, "step_mode": "once"},
+                 "Once per swipe"),
+                ({"action": "command", "command": "notify-send hi"},
+                 "notify-send hi"),
+                ({"action": "volume_up", "repeat": True, "repeat_ms": 80,
+                  "step_mode": "step", "step_px": 240},
+                 "Every 240 units • at most every 80 ms")):
+            self.assertEqual(binding_notes(binding), expected, binding)
+        # Repeat settings never apply to a tap.
+        self.assertEqual(
+            binding_notes({"action": "mute", "repeat": True}, "tap_3"), "")
 
-            def set_visible(self, _v):
-                pass
+    def test_reversed_bindings_is_its_own_inverse(self):
+        from gestureflow.gui.tabs_gestures import reversed_bindings
 
-            def set_subtitle(self, text):
-                self.subtitle = text
+        bindings = {"swipe_3_left": {"action": "mute"},
+                    "pinch_3_in": {"action": "volume_down"},
+                    "tap_3": {"action": "app_launcher"},
+                    "swipe_4_left": {"action": "volume_up"},
+                    "cornerdbl_top_left": {"action": "window_close"}}
+        swapped = reversed_bindings(bindings, 3)
+        self.assertEqual(swapped["swipe_3_right"], {"action": "mute"})
+        self.assertNotIn("swipe_3_left", swapped)
+        self.assertEqual(swapped["pinch_3_out"], {"action": "volume_down"})
+        self.assertEqual(swapped["swipe_4_left"], {"action": "volume_up"})
+        self.assertEqual(reversed_bindings(swapped, 3), bindings)
+        self.assertIn(
+            "cornerdbl_top_right", reversed_bindings(bindings, "corners"))
 
-            def set_sensitive(self, _v):
-                pass
+    def test_captured_shortcut_uses_physical_us_positions(self):
+        from gi.repository import Gdk
 
-            def set_active(self, v):
-                self.active = bool(v)
+        from gestureflow.gui.editor import EVDEV_KEY_NAMES, captured_shortcut
+        from gestureflow.models import SHORTCUT_KEY_NAMES
 
-            def get_active(self):
-                return self.active
+        mods = Gdk.ModifierType
+        self.assertEqual(
+            captured_shortcut(20 + 8, mods.SUPER_MASK), "Super+T")
+        # Shift+1 and AltGr symbols name the key, not the character.
+        self.assertEqual(captured_shortcut(2 + 8, mods.SHIFT_MASK), "Shift+1")
+        self.assertEqual(captured_shortcut(39 + 8, mods(0)), "semicolon")
+        self.assertEqual(
+            captured_shortcut(104 + 8, mods.CONTROL_MASK | mods.ALT_MASK),
+            "Ctrl+Alt+PageUp")
+        # A modifier on its own keeps waiting.
+        self.assertIsNone(captured_shortcut(125 + 8, mods.SUPER_MASK))
+        for name in EVDEV_KEY_NAMES.values():
+            self.assertIn(name.lower(), SHORTCUT_KEY_NAMES)
 
-            def set_value(self, v):
-                self.value = float(v)
+    def test_command_and_shortcut_problems(self):
+        from gestureflow.gui.editor import command_problem, shortcut_problem
 
-            def get_value(self):
-                return self.value
-
-            def set_selected(self, idx):
-                self.value = idx
-
-            def get_selected(self):
-                return int(self.value)
-
-            def get_text(self):
-                return ""
-
-        dlg = ActionEditor.__new__(ActionEditor)
-        dlg._action_ids = list(ACTION_LABELS)
-        dlg._mode_ids = ["continuous", "step", "once"]
-        dlg._orig_action = "volume_up"
-        dlg._orig_binding = {
-            "action": "volume_up", "repeat": True, "gain": 2.0,
-            "repeat_ms": 80, "step_mode": "step", "step_px": 260}
-        dlg.combo = FakeCombo("window_close")
-        dlg._field_rows = {}
-        dlg._launch_hint = FakeWidget()
-        dlg.repeat_switch = FakeWidget(1)
-        dlg.gain_spin = FakeWidget(2.0)
-        dlg.rep_spin = FakeWidget(80)
-        dlg.step_spin = FakeWidget(260)
-        dlg.mode_combo = FakeWidget(1)
-        dlg._fine_tip_row = FakeWidget()
-        dlg._error = FakeWidget()
-        dlg._ok_btn = None
-        dlg.cmd_entry = FakeWidget()
-        dlg.sc_entry = FakeWidget()
-        dlg.app_id = None
-
-        dlg._on_action_changed(None)
-        self.assertFalse(dlg.repeat_switch.get_active())
-        self.assertEqual(dlg.gain_spin.get_value(), 1.0)
-        self.assertEqual(dlg.rep_spin.get_value(), 0)
-        self.assertEqual(dlg.mode_combo.get_selected(), 0)
-        self.assertEqual(dlg.step_spin.get_value(), 240)
-
-        # Returning to the original action restores its preferences.
-        dlg.combo = FakeCombo("volume_up")
-        dlg._on_action_changed(None)
-        self.assertTrue(dlg.repeat_switch.get_active())
-        self.assertEqual(dlg.gain_spin.get_value(), 2.0)
-        self.assertEqual(dlg.rep_spin.get_value(), 80)
-        self.assertEqual(dlg.mode_combo.get_selected(), 1)
-        self.assertEqual(dlg.step_spin.get_value(), 260)
-
-    def _editor_stub(self, action, command="", shortcut=""):
-        from gestureflow.gui.common import ACTION_LABELS
-        from gestureflow.gui.editor import ActionEditor
-
-        class FakeCombo:
-            def __init__(self, value):
-                self._value = list(ACTION_LABELS).index(value)
-
-            def get_selected(self):
-                return self._value
-
-        class FakeEntry:
-            def __init__(self, text=""):
-                self._text = text
-
-            def get_text(self):
-                return self._text
-
-        class FakeToggle:
-            def set_sensitive(self, _value):
-                pass
-
-            def get_active(self):
-                return False
-
-        class FakeRow:
-            def __init__(self):
-                self.subtitle = ""
-
-            def set_subtitle(self, text):
-                self.subtitle = text
-
-            def set_visible(self, _value):
-                pass
-
-        dlg = ActionEditor.__new__(ActionEditor)
-        dlg.combo = FakeCombo(action)
-        dlg.cmd_entry = FakeEntry(command)
-        dlg.sc_entry = FakeEntry(shortcut)
-        dlg.rep_spin = FakeToggle()
-        dlg.repeat_switch = FakeToggle()
-        dlg._error = FakeRow()
-        dlg._ok_btn = None
-        return dlg
-
-    def test_validate_command_with_slash_no_name_error(self):
-        dlg = self._editor_stub("command", command="/bin/true")
-        self.assertTrue(dlg._validate())
-
-        missing = self._editor_stub("command", command="/nonexistent/gf-missing-bin")
-        self.assertFalse(missing._validate())
-        self.assertIn("Command not found", missing._error.subtitle)
-
-    def test_validate_shortcuts_including_plus_minus_keys(self):
+        self.assertIsNone(command_problem("/bin/true --flag"))
+        self.assertIn("Command not found",
+                      command_problem("/nonexistent/gf-missing-bin"))
+        self.assertIn("quotation", command_problem("echo 'oops"))
+        self.assertIsNotNone(command_problem(""))
         for text in ("Super+T", "Ctrl+Shift+T", "Super+Shift+Left",
                      "Alt+Shift+Tab", "Ctrl+-", "Ctrl++", "Ctrl+minus",
                      "Ctrl+plus", "Ctrl-A", "Ctrl + -", "Ctrl + +",
                      "Ctrl + Shift + Left"):
-            dlg = self._editor_stub("shortcut", shortcut=text)
-            self.assertTrue(dlg._validate(), text)
+            self.assertIsNone(shortcut_problem(text), text)
+        self.assertIn("Boguskey", shortcut_problem("Ctrl+Boguskey"))
+        self.assertIsNotNone(shortcut_problem(""))
 
-        bad = self._editor_stub("shortcut", shortcut="Ctrl+Boguskey")
-        self.assertFalse(bad._validate())
+    def test_finger_preview_starts_and_ends_at_rest(self):
+        from gestureflow.gui.touchpad import finger_layout
+
+        for fingers in (2, 3, 4, 5):
+            rest = finger_layout(fingers)
+            self.assertEqual(len(rest), fingers)
+            for key in (f"swipe_{fingers}_left", f"pinch_{fingers}_in",
+                        f"pinch_{fingers}_out", f"tap_{fingers}"):
+                self.assertEqual(finger_layout(fingers, key, 0.0), rest)
+                self.assertEqual(finger_layout(fingers, key, 1.0), rest)
+                self.assertNotEqual(finger_layout(fingers, key, 0.3), rest)
+        left = finger_layout(3, "swipe_3_left", 0.5)
+        self.assertLess(left[0][0], finger_layout(3)[0][0])
+
+    def test_status_details_and_duration(self):
+        from gestureflow.gui.tabs_service import human_duration, status_details
+
+        self.assertEqual(human_duration(35.1), "35 s")
+        self.assertEqual(human_duration(4980), "1 h 23 min")
+        self.assertEqual(human_duration(200000), "2 d 7 h")
+        details = status_details({
+            "device_name": "Pad", "rss_kb": 5632,
+            "last_gesture": "cornerdbl_top_left -> window_close"})
+        self.assertEqual(details["Memory"], "5.5 MB")
+        self.assertEqual(details["Last gesture"],
+                         "Top-left corner double-tap → Close window")
+        self.assertEqual(status_details({})["Last gesture"], "–")
+
+    def test_unit_problems_are_explained(self):
+        from gestureflow.gui.common import describe_unit_problem
+
+        self.assertIn("not installed",
+                      describe_unit_problem({"LoadState": "not-found"}))
+        self.assertIn("exit-code", describe_unit_problem(
+            {"ActiveState": "failed", "Result": "exit-code"}))
+        self.assertIn("stopped",
+                      describe_unit_problem({"ActiveState": "inactive"}))
+        self.assertIn("systemd", describe_unit_problem({}))
+
+    def test_presets_and_desktop_subtitle(self):
+        from gestureflow.gui.common import PRESETS
+        from gestureflow.gui.tabs_settings import (
+            ADVANCED_FIELDS,
+            desktop_subtitle,
+            match_preset,
+        )
+
+        for name, preset in PRESETS.items():
+            self.assertEqual(match_preset(preset["values"]), name)
+            for field, _t, _s, lower, upper, _step, digits in ADVANCED_FIELDS:
+                value = preset["values"][field]
+                self.assertTrue(lower <= value <= upper, (name, field))
+                self.assertEqual(round(value, digits), value)
+        self.assertEqual(match_preset({"tap_max_ms": 1}), "ozel")
+        self.assertEqual(desktop_subtitle("auto", "kde"),
+                         "Using KDE Plasma shortcuts")
+        self.assertNotIn("Using", desktop_subtitle("gnome", "gnome"))
 
 
 if __name__ == "__main__":

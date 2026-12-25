@@ -1,133 +1,132 @@
-"""Main window: compact Adw shell with segmented header and toasts."""
+"""Main window: compact Adw shell with segmented navigation and toasts."""
 
-import grp
+import copy
 import json
 import os
-import pwd
-import shlex
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .. import __version__
 from .. import config as config_mod
-from ..models import FINGER_COUNTS
 from .common import (
+    APP_NAME,
     DBUS_IFACE,
     DBUS_NAME,
     DBUS_PATH,
     _service_reason,
+    gesture_key_label,
     install_theme_css,
     run_in_background,
     segment_box,
+    sentence_case,
+    set_accessible_label,
 )
 from .tabs_gestures import GesturesMixin
 from .tabs_service import ServiceMixin
-from .tabs_settings import DESKTOP_VALUES, SettingsMixin
+from .tabs_settings import SettingsMixin, match_preset
 
 LIVE_POLL_MS = 400
-NARROW_WIDTH = 640
 STATUS_REFRESH_MS = 3000
-LAYOUT_WATCH_MS = 150
+NARROW_CONDITION = "max-width: 640sp"
+WEBSITE = "https://github.com/ouzckmk/GestureFlow"
 
+NAV_ITEMS = (
+    ("gestures", "Gestures"),
+    ("detection", "Detection"),
+    ("service", "Service"),
+)
 
-def _user_in_input_group():
-    try:
-        gid = grp.getgrnam("input").gr_gid
-    except KeyError:
-        return False
-    gids = set(os.getgroups())
-    gids.add(os.getgid())
-    try:
-        gids.add(pwd.getpwuid(os.getuid()).pw_gid)
-    except (KeyError, OSError):
-        pass
-    return gid in gids
-
-
-def _packaged_udev_rule():
-    """Locate the bundled udev rule in source or package installs."""
-    project_dir = os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-    candidates = (
-        os.path.join(project_dir, "data", "99-gestureflow.rules"),
-        "/usr/lib/udev/rules.d/99-gestureflow.rules",
-        "/lib/udev/rules.d/99-gestureflow.rules",
-    )
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-    return None
-
-
-def _udev_fix_command(rule_path):
-    """Shell command to install the udev rule and refresh the service."""
-    steps = []
-    if rule_path:
-        steps.append(
-            f"sudo install -m 644 {shlex.quote(rule_path)} "
-            "/etc/udev/rules.d/99-gestureflow.rules")
-    steps.extend([
-        ("printf 'uinput\\n' | sudo tee "
-         "/etc/modules-load.d/gestureflow.conf >/dev/null"),
-        "sudo udevadm control --reload-rules",
-        "(sudo modprobe uinput || true)",
-        "sudo udevadm trigger",
-        "systemctl --user restart gestureflow.service",
-    ])
-    return " && ".join(steps)
+# (action, accelerators, title) - also listed in the shortcuts window.
+SHORTCUTS = (
+    ("show-gestures", ("<Alt>1",), "Gestures"),
+    ("show-detection", ("<Alt>2",), "Detection"),
+    ("show-service", ("<Alt>3",), "Service"),
+    ("undo", ("<Control>z",), "Undo last change"),
+    ("import-profile", ("<Control>o",), "Import profile"),
+    ("export-profile", ("<Control>s",), "Export profile"),
+    ("shortcuts", ("<Control>question",), "Keyboard shortcuts"),
+    ("close", ("<Control>w", "<Control>q"), "Close window"),
+)
 
 
 def _import_plan(current_cfg, new_cfg):
-    """Summarize binding changes in an imported profile.
+    """Summarize what an imported profile changes.
 
     Returns (needs_confirmation, summary). Confirmation is required when
-    bindings would be added/removed/changed or when the profile contains
-    any ``command`` actions.
+    anything would change or when the profile contains any ``command``
+    actions.
     """
     old = (current_cfg or {}).get("bindings") or {}
     new = (new_cfg or {}).get("bindings") or {}
     removed = sorted(k for k in old if k not in new)
     added = sorted(k for k in new if k not in old)
     changed = sorted(k for k in new if k in old and new[k] != old[k])
+    other = any(
+        (current_cfg or {}).get(section) != (new_cfg or {}).get(section)
+        for section in ("enabled", "recognizer", "desktop_preset", "device"))
+
     lines = []
-    if removed:
-        lines.append(
-            f"Binding to remove ({len(removed)}): {', '.join(removed)}")
-    if added:
-        lines.append(f"Binding to add ({len(added)}): {', '.join(added)}")
-    if changed:
-        lines.append(
-            f"Binding to change ({len(changed)}): {', '.join(changed)}")
+    for verb, keys in (
+            ("Removes", removed), ("Adds", added), ("Changes", changed)):
+        if keys:
+            names = ", ".join(gesture_key_label(k) for k in keys)
+            lines.append(f"{verb} {len(keys)}: {names}")
+    if other:
+        lines.append("Also replaces detection, desktop and touchpad settings")
     commands = [
-        (k, v.get("command", ""))
+        (k, v["command"])
         for k, v in sorted(new.items())
-        if isinstance(v, dict) and v.get("action") == "command" and v.get("command")
+        if v.get("action") == "command" and v.get("command")
     ]
     if commands:
-        lines.append("Commands in this profile:")
-        lines.extend(f"• {k}: {cmd}" for k, cmd in commands)
-    needs = bool(removed or added or changed or commands)
-    summary = "\n".join(lines) if lines else "No binding changes."
-    return needs, summary
+        lines.append("Commands this profile can run:")
+        lines.extend(
+            f"• {sentence_case(gesture_key_label(k))}: {cmd}"
+            for k, cmd in commands)
+    return bool(lines), "\n".join(lines) or "This profile changes nothing."
+
+
+def shortcuts_window_xml():
+    """GtkBuilder XML for the keyboard shortcuts window."""
+    rows = "".join(
+        f"""<child><object class="GtkShortcutsShortcut">
+        <property name="title">{title}</property>
+        <property name="accelerator">{GLib.markup_escape_text(" ".join(keys))}</property>
+        </object></child>"""
+        for _action, keys, title in SHORTCUTS)
+    return f"""<interface><object class="GtkShortcutsWindow" id="window">
+      <property name="modal">true</property>
+      <child><object class="GtkShortcutsSection">
+        <property name="section-name">main</property>
+        <child><object class="GtkShortcutsGroup">
+          <property name="title">{APP_NAME}</property>{rows}
+        </object></child>
+      </object></child>
+    </object></interface>"""
 
 
 class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWindow):
     def __init__(self, application=None):
         kwargs = {
-            "title": "GestureFlow — Touchpad Gestures",
+            "title": APP_NAME,
             "default_width": 760,
-            "default_height": 720,
-            "resizable": True,
+            "default_height": 740,
+            "icon_name": "gestureflow",
         }
         if application is not None:
             kwargs["application"] = application
         super().__init__(**kwargs)
+        # Below this the list view no longer fits its controls.
+        self.set_size_request(360, 420)
 
         install_theme_css()
+        self._style_manager = Adw.StyleManager.get_default()
+        self._style_handlers = [
+            self._style_manager.connect(signal, self._sync_theme_classes)
+            for signal in ("notify::dark", "notify::high-contrast")]
+        self._sync_theme_classes()
 
         self._window_open = True
-        self._status_timer_id = 0
-        self._live_timer_id = 0
-        self._layout_timer_id = 0
         self._config_recovery_pending = False
         self._config_error = None
         try:
@@ -136,34 +135,14 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             self.cfg = config_mod.default_config()
             self._config_recovery_pending = True
             self._config_error = str(exc)
-        self._row_combos = {}
-        self._row_chips = {}
-        self._row_tunes = {}
-        self._row_marks = {}
-        self._cards = {}
-        self._segments = {}
-        self._segment_groups = {}
-        self._current_finger = FINGER_COUNTS[0]
-        self._current_segment = FINGER_COUNTS[0]
-        self._selected_key = f"swipe_{FINGER_COUNTS[0]}_left"
-        self._nav_buttons = {}
+        self._undo_cfg = None
+        self._current_toast = None
         self._nav_syncing = False
-        self._preset_radios = {}
-        self._refreshing = False
         self._enabled_refreshing = False
-        self._preset_refreshing = False
-        self._desktop_refreshing = False
         self._file_dialog = None
-        self._import_dialog = None
-        self._banner_action = "copy-input"
         self._service_reachable = False
+        self._last_status = None
         self._live_poll_busy = False
-        self._live_gesture_initialized = False
-        self._live_gesture_raw = None
-        self._live_dispatched = None
-        self._gesture_highlight_id = 0
-        self._highlighted_card = None
-        self._highlighted_key = None
         self._last_gesture_key = None
 
         self.view_stack = Adw.ViewStack()
@@ -171,370 +150,372 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         self.toast_overlay.set_child(self.view_stack)
 
         toolbar = Adw.ToolbarView()
-        toolbar.set_content(self.toast_overlay)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        toolbar.set_content(content)
+        self._build_navigation(toolbar)
 
-        header = Adw.HeaderBar()
-        nav_box, self._nav_buttons = segment_box(
-            [
-                ("gestures", "Gestures"),
-                ("detection", "Detection"),
-                ("service", "Service"),
-            ],
-            self._on_nav_toggled,
-        )
-        nav_box.set_hexpand(False)
-        nav_box.set_halign(Gtk.Align.CENTER)
-        nav_box.set_size_request(360, -1)
-        header.set_title_widget(nav_box)
-
-        menu_button = Gtk.MenuButton()
-        menu_button.set_icon_name("open-menu-symbolic")
-        menu_button.set_tooltip_text("Menu")
-        menu_button.set_popover(self._build_menu_popover())
-        header.pack_end(menu_button)
-        toolbar.add_top_bar(header)
-
-        self.disabled_banner = Adw.Banner()
-        self.disabled_banner.set_title("Gestures disabled")
-        self.disabled_banner.set_button_label("Enable")
-        self.disabled_banner.set_revealed(False)
+        self.disabled_banner = Adw.Banner(
+            title="Gestures are turned off", button_label="Turn On")
         self.disabled_banner.connect(
-            "button-clicked", self._on_disabled_banner_clicked)
-        toolbar.add_top_bar(self.disabled_banner)
+            "button-clicked", lambda _b: self.enabled_switch.set_active(True))
+        content.append(self.disabled_banner)
 
         self.health_banner = Adw.Banner()
-        self.health_banner.set_revealed(False)
         self.health_banner.connect(
-            "button-clicked", self._on_health_banner_button)
-        toolbar.add_top_bar(self.health_banner)
+            "button-clicked",
+            lambda _b: self.view_stack.set_visible_child_name("service"))
+        self._health_problem = False
+        content.append(self.health_banner)
+        self.toast_overlay.set_vexpand(True)
+        content.append(self.toast_overlay)
 
-        gestures_page = self.view_stack.add_titled(
-            self._build_matrix_page(), "gestures", "Gestures")
-        gestures_page.set_icon_name("input-touchpad-symbolic")
-        detection_page = self.view_stack.add_titled(
-            self._build_settings_page(), "detection", "Detection")
-        detection_page.set_icon_name("preferences-system-symbolic")
-        service_page = self.view_stack.add_titled(
-            self._build_service_page(), "service", "Service")
-        service_page.set_icon_name("system-run-symbolic")
-
+        for name, page in (
+                ("gestures", self._build_matrix_page()),
+                ("detection", self._build_settings_page()),
+                ("service", self._build_service_page())):
+            self.view_stack.add_named(page, name)
         self.view_stack.connect(
             "notify::visible-child-name", self._on_view_changed)
-        self.view_stack.set_visible_child_name("gestures")
-        self._sync_nav_buttons("gestures")
+        self._on_view_changed()
 
         self.set_content(toolbar)
+        breakpoint_ = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse(NARROW_CONDITION))
+        breakpoint_.connect("apply", lambda _b: self._set_narrow(True))
+        breakpoint_.connect("unapply", lambda _b: self._set_narrow(False))
+        self.add_breakpoint(breakpoint_)
+
         self._add_window_actions()
         self._update_disabled_banner()
         self._refresh_status()
+        self._refresh_autostart()
         self._status_timer_id = GLib.timeout_add(
             STATUS_REFRESH_MS, self._refresh_status_cb)
         self._live_timer_id = GLib.timeout_add(
             LIVE_POLL_MS, self._live_poll_cb)
-        self._layout_timer_id = GLib.timeout_add(
-            LAYOUT_WATCH_MS, self._layout_watch_cb)
         self.connect("close-request", self._on_close_request)
         if self._config_recovery_pending:
             self._offer_config_recovery()
 
     # -- header / navigation -----------------------------------------------
 
-    def _build_menu_popover(self):
-        popover = Gtk.Popover()
-        popover.set_has_arrow(False)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        box.set_size_request(220, -1)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
+    def _build_navigation(self, toolbar):
+        """Segmented tabs in the header, or at the bottom when narrow."""
+        header = Adw.HeaderBar()
+        self._nav_box, top_buttons = segment_box(
+            NAV_ITEMS, self._on_nav_toggled)
+        self._nav_box.set_halign(Gtk.Align.CENTER)
+        self._nav_box.set_size_request(360, -1)
+        self._nav_title = Adw.WindowTitle(title=APP_NAME)
+        header.set_title_widget(self._nav_box)
+        self._header = header
 
-        switch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self._menu_button = Gtk.MenuButton(
+            icon_name="open-menu-symbolic", tooltip_text="Menu", primary=True)
+        set_accessible_label(self._menu_button, "Menu")
+        self._menu_button.set_popover(self._build_menu_popover())
+        header.pack_end(self._menu_button)
+        toolbar.add_top_bar(header)
+
+        self._bottom_nav, bottom_buttons = segment_box(
+            NAV_ITEMS, self._on_nav_toggled)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(self._bottom_nav, f"set_margin_{side}")(8)
+        self._bottom_nav.set_visible(False)
+        toolbar.add_bottom_bar(self._bottom_nav)
+        self._nav_buttons = {
+            name: (top_buttons[name], bottom_buttons[name])
+            for name, _label in NAV_ITEMS}
+
+    def _build_menu_popover(self):
+        popover = Gtk.Popover(has_arrow=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_size_request(230, -1)
+
+        switch_row = Gtk.Box(spacing=12)
+        switch_row.set_margin_top(4)
+        switch_row.set_margin_bottom(6)
+        switch_row.set_margin_start(8)
+        switch_row.set_margin_end(8)
         switch_label = Gtk.Label(label="Gestures enabled", xalign=0)
         switch_label.set_hexpand(True)
         switch_row.append(switch_label)
-        self.enabled_switch = Gtk.Switch()
+        self.enabled_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
-        self.enabled_switch.set_valign(Gtk.Align.CENTER)
-        self.enabled_switch.set_tooltip_text("Enable or disable gestures")
+        set_accessible_label(self.enabled_switch, "Gestures enabled")
         self.enabled_switch.connect("notify::active", self._on_enabled_toggled)
         switch_row.append(self.enabled_switch)
         box.append(switch_row)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        menu_items = (
-            ("Reload Service", "reload"),
-            ("Import Profile…", "import-profile"),
-            ("Export Profile…", "export-profile"),
-        )
-        for label_text, action_name in menu_items:
-            btn = Gtk.Button()
-            btn.add_css_class("flat")
-            btn.add_css_class("gf-menu-item")
-            label = Gtk.Label(label=label_text, xalign=0)
-            btn.set_child(label)
-            btn.connect(
-                "clicked", self._on_menu_item_clicked,
-                popover, action_name)
-            box.append(btn)
+        for section in (
+                (("Import Profile…", "import-profile"),
+                 ("Export Profile…", "export-profile"),
+                 ("Reset to Defaults…", "reset")),
+                (("Keyboard Shortcuts", "shortcuts"),
+                 (f"About {APP_NAME}", "about"))):
+            separator = Gtk.Separator()
+            separator.set_margin_top(4)
+            separator.set_margin_bottom(4)
+            box.append(separator)
+            for text, action_name in section:
+                button = Gtk.Button(action_name=f"win.{action_name}")
+                button.add_css_class("flat")
+                button.add_css_class("gf-menu-item")
+                button.set_child(Gtk.Label(label=text, xalign=0))
+                button.connect("clicked", lambda _b: popover.popdown())
+                box.append(button)
         popover.set_child(box)
         return popover
 
-    def _on_menu_item_clicked(self, _btn, popover, action_name):
-        popover.popdown()
-        action = self.lookup_action(action_name)
-        if action is not None:
-            action.activate(None)
-
     def _on_nav_toggled(self, btn, name):
-        if getattr(self, "_nav_syncing", False):
-            return
-        if btn.get_active():
+        if btn.get_active() and not self._nav_syncing:
             self.view_stack.set_visible_child_name(name)
 
     def _on_view_changed(self, *_args):
-        name = self.view_stack.get_visible_child_name()
-        self._sync_nav_buttons(name)
-
-    def _sync_nav_buttons(self, name):
+        visible = self.view_stack.get_visible_child_name()
         self._nav_syncing = True
         try:
-            for key, btn in self._nav_buttons.items():
-                active = key == name
-                if btn.get_active() != active:
-                    btn.set_active(active)
+            for button in self._nav_buttons[visible]:
+                button.set_active(True)
         finally:
             self._nav_syncing = False
+        self._sync_health_banner()
 
-    # -- responsive layout / window lifetime -------------------------------
+    # -- appearance / window lifetime ---------------------------------------
 
-    def _layout_watch_cb(self):
-        if not getattr(self, "_window_open", False):
-            return False
-        self._update_responsive_layout()
-        return True
+    def _sync_theme_classes(self, *_args):
+        for name, active in (
+                ("gf-dark", self._style_manager.get_dark()),
+                ("gf-contrast", self._style_manager.get_high_contrast())):
+            self._toggle_class(self, name, active)
 
-    def _update_responsive_layout(self):
-        stack = getattr(self, "_gestures_stack", None)
-        if stack is None:
-            return
-        width = self.get_width()
-        if width <= 0:
-            return
-        target = "narrow" if width < NARROW_WIDTH else "wide"
-        if stack.get_visible_child_name() != target:
-            stack.set_visible_child_name(target)
+    def _set_narrow(self, narrow):
+        self._toggle_class(self, "gf-narrow", narrow)
+        self._header.set_title_widget(
+            self._nav_title if narrow else self._nav_box)
+        self._bottom_nav.set_visible(narrow)
+        self._set_gestures_narrow(narrow)
 
     def _on_close_request(self, *_args):
+        self._flush_pending_settings()
         self._window_open = False
-        for attr in ("_status_timer_id", "_live_timer_id", "_layout_timer_id"):
-            source_id = getattr(self, attr, 0)
-            if source_id:
-                GLib.source_remove(source_id)
-                setattr(self, attr, 0)
-        if hasattr(self, "_clear_gesture_highlight"):
-            self._clear_gesture_highlight()
+        for source_id in (self._status_timer_id, self._live_timer_id):
+            GLib.source_remove(source_id)
+        for handler in self._style_handlers:
+            self._style_manager.disconnect(handler)
+        self._clear_gesture_highlight()
         return False
 
     # -- feedback -----------------------------------------------------------
 
-    def _toast(self, msg):
-        overlay = getattr(self, "toast_overlay", None)
-        if overlay is not None:
-            toast = Adw.Toast.new(msg)
-            toast.set_timeout(2)
-            overlay.add_toast(toast)
+    def _toast(self, message, undo=False):
+        """Show one toast at a time, so feedback never lags behind."""
+        if self._current_toast is not None:
+            self._current_toast.dismiss()
+        toast = Adw.Toast(title=message, use_markup=False)
+        toast.set_timeout(5 if undo or len(message) > 60 else 3)
+        if undo:
+            toast.set_button_label("Undo")
+            toast.set_action_name("win.undo")
+        toast.connect("dismissed", self._on_toast_dismissed)
+        self._current_toast = toast
+        self.toast_overlay.add_toast(toast)
 
-    # -- first-run health banner ------------------------------------------
+    def _on_toast_dismissed(self, toast):
+        if self._current_toast is toast:
+            self._current_toast = None
 
-    def _show_banner(self, title, button_label, action):
-        self._banner_action = action
-        self.health_banner.set_title(title)
-        self.health_banner.set_button_label(button_label)
-        self.health_banner.set_revealed(True)
+    def _update_health_banner(self, daemon_ok, access, uinput):
+        problems = (
+            (access == "missing", "GestureFlow needs access to your touchpad"),
+            (access == "relogin", "Log out and back in to finish the setup"),
+            (uinput != "ok", "GestureFlow cannot send shortcuts yet"),
+            (not daemon_ok, "The GestureFlow service is not running"),
+        )
+        title = next((text for active, text in problems if active), None)
+        self._health_problem = title is not None
+        if title:
+            self.health_banner.set_title(title)
+            self.health_banner.set_button_label("Show Details")
+        self._sync_health_banner()
 
-    def _update_health_banner(self, daemon_ok=True):
-        banner = getattr(self, "health_banner", None)
-        if banner is None:
-            return
-        if not _user_in_input_group():
-            self._show_banner(
-                "Add your user to the 'input' group for touchpad access, "
-                "then log out and back in",
-                "Copy Command",
-                "copy-input",
-            )
-            return
-        if os.path.exists("/dev/uinput") and not os.access("/dev/uinput", os.W_OK):
-            self._show_banner(
-                "/dev/uinput is not writable — a udev rule is required "
-                "for virtual device forwarding",
-                "Copy Command",
-                "copy-udev",
-            )
-            return
-        if not daemon_ok:
-            self._show_banner(
-                "GestureFlow service is not running",
-                "Start Service",
-                "start-service",
-            )
-            return
-        banner.set_revealed(False)
+    def _sync_health_banner(self):
+        # The Service tab explains the same problem in full.
+        self.health_banner.set_revealed(
+            self._health_problem
+            and self.view_stack.get_visible_child_name() != "service")
 
     def _update_disabled_banner(self):
-        banner = getattr(self, "disabled_banner", None)
-        if banner is not None:
-            banner.set_revealed(not bool(self.cfg.get("enabled", True)))
+        self.disabled_banner.set_revealed(
+            not bool(self.cfg.get("enabled", True)))
 
-    def _on_disabled_banner_clicked(self, _banner):
-        if not self.enabled_switch.get_active():
-            self.enabled_switch.set_active(True)
-        elif not self.cfg.get("enabled", True):
-            self._set_enabled_setting(True)
-
-    def _on_health_banner_button(self, _banner):
-        kind = getattr(self, "_banner_action", "copy-input")
-        if kind == "copy-input":
-            user = os.environ.get("USER") or str(os.getuid())
-            self.get_clipboard().set(f"sudo usermod -aG input {user}")
-            self._toast("Command copied")
-        elif kind == "copy-udev":
-            self.get_clipboard().set(
-                _udev_fix_command(_packaged_udev_rule()))
-            self._toast("Command copied")
-        elif kind == "start-service":
-            Gio.Subprocess.new(
-                ["systemctl", "--user", "enable", "--now", "gestureflow"],
-                Gio.SubprocessFlags.NONE,
-            )
-            self._toast("Starting service…")
-
-            def refresh_later():
-                if getattr(self, "_window_open", True):
-                    self._refresh_status()
-                return False
-
-            GLib.timeout_add(1200, refresh_later)
+    # -- actions --------------------------------------------------------------
 
     def _add_window_actions(self):
-        def on_reload(_action, _param):
-            def finished(reloaded, reason):
-                if reloaded:
-                    self._toast("Service reloaded")
-                else:
-                    self._toast(
-                        f"Could not reload service. Reason: {reason}")
+        def show(name):
+            return lambda: self.view_stack.set_visible_child_name(name)
 
-            self._dbus_call_bool_async("Reload", finished)
-
-        actions = (
-            ("reload", on_reload),
-            ("import-profile", lambda *_args: self._on_import()),
-            ("export-profile", lambda *_args: self._on_export()),
-        )
-        for name, callback in actions:
+        callbacks = {
+            "show-gestures": show("gestures"),
+            "show-detection": show("detection"),
+            "show-service": show("service"),
+            "undo": self._undo,
+            "import-profile": self._on_import,
+            "export-profile": self._on_export,
+            "reset": self._confirm_reset,
+            "shortcuts": self._show_shortcuts,
+            "about": self._show_about,
+            "close": self.close,
+        }
+        for name, callback in callbacks.items():
             action = Gio.SimpleAction(name=name)
-            action.connect("activate", callback)
+            action.connect(
+                "activate", lambda _a, _p, callback=callback: callback())
             self.add_action(action)
+        self.lookup_action("undo").set_enabled(False)
+        application = self.get_application()
+        if application is not None:
+            for name, accelerators, _title in SHORTCUTS:
+                application.set_accels_for_action(
+                    f"win.{name}", list(accelerators))
 
-    # -- gestures page -----------------------------------------------------
+    def _show_shortcuts(self):
+        window = Gtk.Builder.new_from_string(
+            shortcuts_window_xml(), -1).get_object("window")
+        window.set_transient_for(self)
+        window.present()
 
-    def _save(self, on_reload=None):
+    def _show_about(self):
+        status = self._last_status or {}
+        about = Adw.AboutDialog(
+            application_name=APP_NAME,
+            application_icon="gestureflow",
+            version=__version__,
+            developer_name="GestureFlow contributors",
+            comments="Touchpad gestures for Linux: volume, brightness, "
+                     "windows, workspaces and more.",
+            website=WEBSITE,
+            issue_url=f"{WEBSITE}/issues/new/choose",
+            license_type=Gtk.License.MIT_X11,
+            copyright="© 2026 GestureFlow contributors",
+        )
+        gtk = (Gtk.get_major_version(), Gtk.get_minor_version(),
+               Gtk.get_micro_version())
+        adw = (Adw.get_major_version(), Adw.get_minor_version(),
+               Adw.get_micro_version())
+        facts = {
+            "GestureFlow": __version__,
+            "GTK": ".".join(map(str, gtk)),
+            "libadwaita": ".".join(map(str, adw)),
+            "Desktop": os.environ.get("XDG_CURRENT_DESKTOP", "unknown"),
+            "Session": os.environ.get("XDG_SESSION_TYPE", "unknown"),
+            "Desktop shortcuts": self.cfg.get("desktop_preset"),
+            "Desktop shortcuts in use": status.get("desktop", "unknown"),
+            "Touchpad": status.get("device_name") or "not found",
+            "Service": "running" if self._last_status else "not running",
+        }
+        about.set_debug_info(
+            "\n".join(f"{name}: {value}" for name, value in facts.items()))
+        about.set_debug_info_filename("gestureflow-debug.txt")
+        about.present(self)
+
+    # -- saving -------------------------------------------------------------
+
+    def _refresh_all(self):
+        """Show ``self.cfg`` in every control."""
+        self._refresh_cells()
+        self._refresh_settings()
+        self._sync_enabled_switch()
+
+    def _commit_config(self, cfg, message, undoable=True):
+        """Save a changed configuration, then tell the service.
+
+        On failure nothing changes: the controls return to the saved values.
+        """
         if self._config_recovery_pending:
-            self._toast(
-                "Confirm configuration recovery before saving")
+            self._refresh_all()
+            self._toast("Repair the configuration file before making changes")
             return False
         try:
-            config_mod.save_config(self.cfg)
+            config_mod.save_config(cfg)
         except (config_mod.ConfigError, OSError) as exc:
-            self._toast(f"Could not save: {exc}")
+            self._refresh_all()
+            self._toast(f"Could not save. {exc}")
             return False
+        previous, self.cfg = self.cfg, cfg
+        self._undo_cfg = previous if undoable else None
+        self.lookup_action("undo").set_enabled(undoable)
+        self._refresh_all()
 
-        self._dbus_call_bool_async(
-            "Reload", on_reload or self._save_reload_finished)
+        def reload_finished(reloaded, _reason):
+            if not getattr(self, "_window_open", True):
+                return
+            text = message if reloaded \
+                else f"{message}. Applies when the service starts."
+            # A newer change may have replaced this one's undo step.
+            self._toast(text, undo=undoable and self._undo_cfg is previous)
+            self._refresh_status()
+
+        self._dbus_call_bool_async("Reload", reload_finished)
         return True
 
-    def _save_reload_finished(self, reloaded, reason):
-        if reloaded:
-            self._toast("Changes saved and sent to service")
-        else:
-            self._toast(
-                "Changes saved but could not send to service. "
-                f"Reason: {reason}")
+    def _undo(self):
+        if self._undo_cfg is not None:
+            self._commit_config(
+                self._undo_cfg, "Change undone", undoable=False)
+
+    def _confirm_reset(self):
+        dlg = Adw.AlertDialog(
+            heading="Reset to defaults?",
+            body="All gestures and detection settings return to their "
+                 "defaults. Export your profile first to keep a copy.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("reset", "Reset")
+        dlg.set_response_appearance(
+            "reset", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+
+        def on_response(_dialog, response):
+            if response == "reset":
+                cfg = config_mod.default_config()
+                # Keep a manually chosen touchpad: it describes the hardware.
+                device = self.cfg.get("device") or {}
+                for field in ("match_name", "path"):
+                    if device.get(field):
+                        cfg["device"][field] = device[field]
+                self._commit_config(cfg, "Defaults restored")
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
 
     # -- enabled switch ----------------------------------------------------
 
     def _sync_enabled_switch(self):
-        switch = getattr(self, "enabled_switch", None)
-        if switch is None:
-            return
         self._enabled_refreshing = True
         try:
-            switch.set_active(bool(self.cfg.get("enabled", True)))
+            self.enabled_switch.set_active(bool(self.cfg.get("enabled", True)))
         finally:
             self._enabled_refreshing = False
         self._update_disabled_banner()
 
-    def _set_enabled_setting(self, enabled):
-        switch = getattr(self, "enabled_switch", None)
-        if switch is not None and switch.get_active() != enabled:
-            switch.set_active(enabled)
-        else:
-            self._store_enabled_setting(enabled)
-
-    def _store_enabled_setting(self, enabled):
-        if self._config_recovery_pending:
-            self._sync_enabled_switch()
-            self._toast(
-                "Confirm configuration recovery before saving")
-            return
-        previous = bool(self.cfg.get("enabled", True))
-        if enabled == previous:
-            self._update_disabled_banner()
-            return
-        self.cfg["enabled"] = enabled
-        try:
-            config_mod.save_config(self.cfg)
-        except (config_mod.ConfigError, OSError) as exc:
-            self.cfg["enabled"] = previous
-            self._sync_enabled_switch()
-            self._toast(f"Could not save: {exc}")
-            return
-        self._update_disabled_banner()
-
-        def reload_finished(reloaded, reason):
-            self._refresh_status()
-            self._update_disabled_banner()
-            if reloaded:
-                self._toast(
-                    "Gestures enabled" if enabled else "Gestures disabled")
-            else:
-                self._toast(
-                    "Setting saved but service could not reload. "
-                    f"Reason: {reason}")
-
-        self._dbus_call_bool_async("Reload", reload_finished)
-
     def _on_enabled_toggled(self, switch, _param):
         if self._enabled_refreshing:
             return
-        if self._config_recovery_pending:
-            self._sync_enabled_switch()
-            self._toast(
-                "Confirm configuration recovery before saving")
-            return
-        self._store_enabled_setting(bool(switch.get_active()))
+        cfg = copy.deepcopy(self.cfg)
+        cfg["enabled"] = switch.get_active()
+        self._commit_config(
+            cfg, "Gestures turned on" if cfg["enabled"]
+            else "Gestures turned off", undoable=False)
 
     def _offer_config_recovery(self):
         dlg = Adw.AlertDialog(
             heading="Configuration file is invalid",
             body=(
                 f"{self._config_error}\n\n"
-                "GestureFlow did not modify the file. You can leave it "
-                "untouched or keep the original as "
-                f"{config_mod.CONFIG_PATH}.bak and then replace it "
-                "with defaults."
+                "The file was not changed. Keep it to repair it yourself, or "
+                "start from the defaults. The original is then saved as "
+                f"{config_mod.CONFIG_PATH}.bak."
             ),
         )
         dlg.add_response("keep", "Keep File")
@@ -551,35 +532,25 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
             try:
                 config_mod.save_config(self.cfg, backup_corrupt=True)
             except (config_mod.ConfigError, OSError) as exc:
-                self._toast(f"Could not recover configuration: {exc}")
+                self._toast(f"Could not replace the file. {exc}")
                 return
             self._config_recovery_pending = False
             self._config_error = None
 
-            def reload_finished(reloaded, reason):
-                if reloaded:
-                    self._toast(
-                        "Corrupt configuration backed up; defaults "
-                        "saved")
-                else:
-                    self._toast(
-                        "Defaults saved but service could not reload. "
-                        f"Reason: {reason}")
+            def reload_finished(_reloaded, _reason):
+                self._toast("Defaults saved. The old file is in config.json.bak")
+                self._refresh_status()
 
             self._dbus_call_bool_async("Reload", reload_finished)
 
         dlg.connect("response", on_response)
         dlg.present(self)
 
-    def _set_selected_key(self, key):
-        if key:
-            self._selected_key = key
-
     # -- import / export ---------------------------------------------------
 
     def _on_export(self):
         dlg = Gtk.FileChooserNative(
-            title="Export profile",
+            title="Export Profile",
             action=Gtk.FileChooserAction.SAVE,
             accept_label="_Save",
             cancel_label="_Cancel",
@@ -592,10 +563,12 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
                 gfile = dialog.get_file()
                 path = gfile.get_path() if gfile else None
                 try:
+                    if path is None:
+                        raise OSError("Choose a folder on this computer.")
                     config_mod.save_config(self.cfg, path)
-                    self._toast(f"Profile exported: {path}")
-                except Exception as exc:  # noqa: BLE001
-                    self._toast(f"Export failed: {exc}")
+                    self._toast(f"Profile exported to {os.path.basename(path)}")
+                except (config_mod.ConfigError, OSError) as exc:
+                    self._toast(f"Could not export the profile. {exc}")
             dialog.destroy()
             self._file_dialog = None
 
@@ -605,7 +578,7 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
 
     def _on_import(self):
         dlg = Gtk.FileChooserNative(
-            title="Import profile",
+            title="Import Profile",
             action=Gtk.FileChooserAction.OPEN,
             accept_label="_Open",
             cancel_label="_Cancel",
@@ -614,30 +587,14 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         filt = Gtk.FileFilter()
         filt.set_name("JSON profile")
         filt.add_mime_type("application/json")
+        filt.add_pattern("*.json")
         dlg.add_filter(filt)
 
         def on_response(dialog, response):
             if response == Gtk.ResponseType.ACCEPT:
                 gfile = dialog.get_file()
                 path = gfile.get_path() if gfile else None
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        raw = json.load(f)
-                    if not isinstance(raw, dict):
-                        self._toast(
-                            f"Import failed: {path} is not a JSON "
-                            "object")
-                    else:
-                        merged = config_mod.merge_config(raw)
-                        merged["preset"] = self._match_preset(
-                            merged.get("recognizer") or {})
-                        needs, summary = _import_plan(self.cfg, merged)
-                        if needs:
-                            self._confirm_import(merged, path, summary)
-                        else:
-                            self._apply_imported_profile(merged, path)
-                except Exception as exc:  # noqa: BLE001
-                    self._toast(f"Import failed: {exc}")
+                self._load_profile(path)
             dialog.destroy()
             self._file_dialog = None
 
@@ -645,53 +602,43 @@ class MainWindow(GesturesMixin, SettingsMixin, ServiceMixin, Adw.ApplicationWind
         dlg.connect("response", on_response)
         dlg.show()
 
-    def _confirm_import(self, merged, path, summary):
-        dlg = Adw.AlertDialog(
-            heading="Import profile?",
-            body=f"{summary}\n\nApply this profile?",
-        )
+    def _load_profile(self, path):
+        try:
+            if path is None:
+                raise OSError("Choose a file on this computer.")
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except OSError as exc:
+            self._toast(f"Could not import the profile. {exc}")
+            return
+        except ValueError:
+            raw = None
+        if not isinstance(raw, dict) or "bindings" not in raw:
+            self._toast("This file is not a GestureFlow profile")
+            return
+        merged = config_mod.merge_config(raw)
+        merged["preset"] = match_preset(merged.get("recognizer") or {})
+        needs, summary = _import_plan(self.cfg, merged)
+        if needs:
+            self._confirm_import(merged, summary)
+        else:
+            self._toast(summary)
+
+    def _confirm_import(self, merged, summary):
+        dlg = Adw.AlertDialog(heading="Import profile?", body=summary)
         dlg.add_response("cancel", "Cancel")
-        dlg.add_response("import", "Import Profile")
+        dlg.add_response("import", "Import")
         dlg.set_response_appearance(
             "import", Adw.ResponseAppearance.SUGGESTED)
         dlg.set_default_response("cancel")
         dlg.set_close_response("cancel")
-        self._import_dialog = dlg
 
         def on_response(_dialog, response):
             if response == "import":
-                self._apply_imported_profile(merged, path)
+                self._commit_config(merged, "Profile imported")
 
         dlg.connect("response", on_response)
         dlg.present(self)
-
-    def _apply_imported_profile(self, merged, path):
-        self.cfg = merged
-        self._refresh_presets()
-        if hasattr(self, "_desktop_combo"):
-            idx = DESKTOP_VALUES.index(self.cfg.get("desktop_preset", "auto"))
-            self._desktop_refreshing = True
-            try:
-                self._desktop_combo.set_selected(idx)
-            finally:
-                self._desktop_refreshing = False
-        self._sync_enabled_switch()
-
-        def reload_finished(reloaded, reason):
-            if reloaded:
-                self._toast(
-                    f"Profile imported: {path} (sent to service)")
-            else:
-                self._toast(
-                    f"Profile imported: {path} (saved to disk but "
-                    f"service could not reload. Reason: {reason})")
-
-        saved = self._save(reload_finished)
-        self._refresh_cells()
-        if hasattr(self, "_refresh_grab_switch"):
-            self._refresh_grab_switch()
-        if not saved:
-            return
 
     # -- live gesture polling ---------------------------------------------
 
