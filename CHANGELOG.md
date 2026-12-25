@@ -5,13 +5,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
-
-- New, simpler app icon that stays readable at small sizes and on dark
-  backgrounds.
-- Shorter README. Setup details, troubleshooting and uninstalling moved to
-  `docs/GUIDE.md`.
-
 ## [1.5.1] - 2026-12-25
 
 ### Changed
@@ -19,6 +12,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The daemon no longer wakes up 40 times per second while idle, which
   saves battery. Changes made in the settings app still apply at once;
   manual edits to the config file are picked up within 2 seconds.
+- New, simpler app icon that stays readable at small sizes and on dark
+  backgrounds.
+- Shorter README. Setup details, troubleshooting and uninstalling moved to
+  `docs/GUIDE.md`.
 
 ### Fixed
 
