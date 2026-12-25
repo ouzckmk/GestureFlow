@@ -5,6 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Automatic** desktop preset, now the default: the daemon detects
+  COSMIC, GNOME or KDE Plasma and sends that desktop's shortcuts. The
+  detected desktop is in the service log and in D-Bus `GetStatus`.
+- Hardware test guide and a compatibility report form.
+
+### Fixed
+
+- KDE Plasma: minimize window, workspace overview and go-to-workspace
+  now use Plasma's default shortcuts.
+- `./uninstall.sh` also removes the udev rule and `uinput` autoload file
+  that `./install.sh` added. The README covers removing the packages.
+
+### Upgrade note
+
+- Existing settings keep their saved desktop. To use detection, pick
+  **Automatic** under Detection → Desktop Environment.
+
 ## [1.4.3] - 2026-12-24
 
 ### Added

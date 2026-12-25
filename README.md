@@ -41,8 +41,9 @@
 - Volume and brightness follow your fingers smoothly; swipe back
   mid-gesture to reverse without lifting
 - Precise stepping for app/workspace switching, adjustable per gesture
-- Response presets (Very Fast / Normal / Slow) and desktop presets
-  for COSMIC, GNOME and KDE Plasma
+- Response presets (Very Fast / Normal / Slow)
+- Window and workspace shortcuts match your desktop (COSMIC, GNOME or
+  KDE Plasma), detected automatically
 - Lightweight Rust daemon (~5 MB RAM) with a compact GTK4/Libadwaita
   settings app; changes apply instantly
 
@@ -120,6 +121,12 @@ systemctl --user enable --now gestureflow
 # then log out and back in
 ```
 
+GestureFlow detects COSMIC, GNOME and KDE Plasma and sends that desktop's
+default shortcuts. To choose one yourself, use **Detection → Desktop
+Environment**. On other desktops it falls back to the COSMIC shortcuts, so
+assign your own with the **Shortcut** action. If you upgraded from v1.4.3
+or older, your saved setting is kept: pick **Automatic** there once.
+
 Upgrading from an older version (especially on GNOME)? Refresh the user
 unit and its enablement links so the stale `default.target.wants` symlink
 is removed:
@@ -162,6 +169,11 @@ Magic Trackpad, ...) are expected to mostly work, but may have rough
 edges — please file a [bug report](https://github.com/ouzckmk/GestureFlow/issues/new?template=bug_report.yml)
 with your `libinput list-devices` output if something behaves differently.
 
+Tried it on another desktop or touchpad? The
+[10-minute hardware test](docs/TESTING.md) shows what to check, and a
+[compatibility report](https://github.com/ouzckmk/GestureFlow/issues/new?template=compatibility_report.yml)
+helps even when everything works.
+
 ## Troubleshooting
 
 ```bash
@@ -174,10 +186,30 @@ applies immediately via a daemon reload, no restart needed).
 
 ## Uninstall
 
+**Installed from a package:** stop the service first, then remove the
+package:
+
+```bash
+systemctl --user disable --now gestureflow
+sudo apt remove gestureflow       # Debian / Ubuntu / Pop!_OS
+# Fedora:   sudo dnf remove gestureflow
+# openSUSE: sudo zypper remove gestureflow
+# Arch:     sudo pacman -R gestureflow
+rm -r ~/.config/gestureflow       # optional: delete your settings
+```
+
+**Installed from source:** run this in the repository folder. It also
+removes the udev rule and `uinput` autoload file that `install.sh` added
+(it may ask for your sudo password):
+
 ```bash
 ./uninstall.sh           # keeps your configuration
 ./uninstall.sh --purge   # removes it too
 ```
+
+Both leave your user in the `input` group, because other apps may need
+it. To leave the group, run `sudo gpasswd -d $USER input`, then log out
+and back in.
 
 ## Development
 

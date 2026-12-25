@@ -956,6 +956,80 @@ mod tests {
         assert_eq!(dbl[0].key(), "cornerdbl_top_right");
     }
 
+    /// The same physical motions must be recognized on pads whose axis
+    /// ranges and resolutions differ from the ELAN reference device.
+    #[test]
+    fn default_gestures_work_across_touchpad_geometries() {
+        // (name, min_x, max_x, res_x, min_y, max_y, res_y)
+        let pads = [
+            ("synaptics-ps2", 1472.0, 5472.0, 42.0, 1408.0, 4448.0, 62.0),
+            ("i2c-hid-low-res", 0.0, 1228.0, 12.0, 0.0, 748.0, 12.0),
+            (
+                "magic-trackpad",
+                -3678.0,
+                3934.0,
+                47.0,
+                -2478.0,
+                2587.0,
+                44.0,
+            ),
+            ("no-resolution", 0.0, 2000.0, 0.0, 0.0, 1200.0, 0.0),
+        ];
+        for (name, min_x, max_x, res_x, min_y, max_y, res_y) in pads {
+            let cfg = RecCfg {
+                device_min_x: min_x,
+                device_width: max_x,
+                device_res_x: res_x,
+                device_min_y: min_y,
+                device_height: max_y,
+                device_res_y: res_y,
+                ..RecCfg::default()
+            };
+            // Units per millimetre; pads without a resolution are ~110x70 mm.
+            let ux = if res_x > 0.0 { res_x } else { max_x / 110.0 };
+            let uy = if res_y > 0.0 { res_y } else { max_y / 70.0 };
+            let (cx, cy) = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+            let fingers = |n: usize, dx_mm: f64, dy_mm: f64| -> Vec<(f64, f64)> {
+                (0..n)
+                    .map(|i| {
+                        let off = (i as f64 - (n as f64 - 1.0) / 2.0) * 10.0;
+                        (cx + (off + dx_mm) * ux, cy + dy_mm * uy)
+                    })
+                    .collect()
+            };
+            let swipes = [
+                (3, -12.0, 0.0, "swipe_3_left"),
+                (4, 12.0, 0.0, "swipe_4_right"),
+                (4, 0.0, -12.0, "swipe_4_up"),
+                (5, 12.0, 0.0, "swipe_5_right"),
+            ];
+            for (n, dx, dy, key) in swipes {
+                let mut rec = Recognizer::new(cfg);
+                let mut evs = Vec::new();
+                for step in 0..=6 {
+                    let t = step as f64 / 6.0;
+                    evs.extend(frame(
+                        &mut rec,
+                        &fingers(n, dx * t, dy * t),
+                        16.0 * (step + 1) as f64,
+                    ));
+                }
+                evs.extend(frame(&mut rec, &[], 128.0));
+                evs.extend(frame(&mut rec, &[], 144.0));
+                assert!(
+                    evs.iter().any(|e| e.key() == key && e.phase == "start"),
+                    "{name} {key}: {evs:?}"
+                );
+            }
+            let mut rec = Recognizer::new(cfg);
+            let mut evs = frame(&mut rec, &fingers(3, 0.0, 0.0), 16.0);
+            evs.extend(frame(&mut rec, &[], 80.0));
+            evs.extend(frame(&mut rec, &[], 96.0));
+            evs.extend(rec.poll(600.0));
+            assert!(evs.iter().any(|e| e.key() == "tap_3"), "{name}: {evs:?}");
+        }
+    }
+
     #[test]
     fn reset_clears_slots_and_pending_corner() {
         let mut h = Harness::new();

@@ -1,0 +1,51 @@
+name: Compatibility report
+description: Tell us how GestureFlow works on your desktop and touchpad
+title: "[Compat] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Follow the [10-minute hardware test](https://github.com/ouzckmk/GestureFlow/blob/main/docs/TESTING.md) first. Reports where everything works are welcome too.
+  - type: dropdown
+    attributes:
+      label: Result
+      options:
+        - Everything works
+        - Mostly works, with some problems
+        - Does not work
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Distro & Desktop Environment
+      placeholder: Ubuntu 24.04 / GNOME 46 (Wayland)
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Laptop or touchpad model
+      placeholder: ThinkPad T14 Gen 3
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: GestureFlow version & installation method
+      placeholder: v1.4.3 (.deb)
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Checklist items that failed
+      description: Leave empty if everything worked.
+  - type: textarea
+    attributes:
+      label: Touchpad hardware info
+      description: Paste the touchpad section of `sudo libinput list-devices`.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Service logs
+      description: Output of `journalctl --user -u gestureflow -n 50 --no-pager`.
+      render: shell
