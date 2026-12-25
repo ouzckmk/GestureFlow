@@ -11,6 +11,7 @@ use super::cosmic::{
 };
 use super::Executor;
 use crate::recognizer::GestureEvent;
+use evdev::Key;
 
 pub(super) struct LatestQueue<T> {
     inner: Mutex<Option<T>>,
@@ -48,6 +49,23 @@ pub(super) struct ContState {
     max_u: f64,
     hist: Vec<(f64, f64)>,
     vel_units: f64,
+}
+
+/// Finger travel not yet turned into media key presses.
+pub(super) struct MediaKeyTravel {
+    family: String,
+    last_dist: f64,
+    /// Signed, in percent; positive raises.
+    pending: f64,
+}
+
+pub(super) fn media_key(family: &str, raise: bool) -> Key {
+    match (family, raise) {
+        ("volume", true) => Key::KEY_VOLUMEUP,
+        ("volume", false) => Key::KEY_VOLUMEDOWN,
+        (_, true) => Key::KEY_BRIGHTNESSUP,
+        (_, false) => Key::KEY_BRIGHTNESSDOWN,
+    }
 }
 
 pub(super) fn is_one_shot(phase: &str, step_mode: &str) -> bool {
@@ -143,7 +161,15 @@ impl Executor {
         // would compute a zero delta in the continuous scrubber; use
         // the discrete step actions instead so they actually take effect.
         if is_one_shot(&event.phase, step_mode) {
+            if self.uses_media_keys() {
+                self.tap_key(media_key(family, sign > 0));
+                return true;
+            }
             return self.call_daemon(discrete_step_method(family, sign)).await;
+        }
+        if self.uses_media_keys() {
+            self.media_key_scrub(family, sign, event, gain);
+            return true;
         }
         let (max_u, mut scale) = if family == "volume" {
             (
@@ -252,8 +278,44 @@ impl Executor {
         }
         true
     }
+    /// Follow the fingers with media key presses, at the same travel per
+    /// percent as direct scrubbing.
+    fn media_key_scrub(&self, family: &str, sign: i32, event: &GestureEvent, gain: f64) {
+        // GNOME moves volume by 2% with Shift held and brightness by 5%.
+        let step = if family == "volume" { 2.0 } else { 5.0 };
+        let full_range = if event.kind == "pinch" { 0.45 } else { 1800.0 };
+        let percent_per_unit = 100.0 / full_range * gain.clamp(0.1, 5.0);
+        let presses = {
+            let mut guard = self.media_travel.lock().unwrap();
+            let fresh =
+                event.phase == "start" || !guard.as_ref().is_some_and(|t| t.family == family);
+            if fresh {
+                *guard = Some(MediaKeyTravel {
+                    family: family.into(),
+                    last_dist: event.distance,
+                    pending: 0.0,
+                });
+            }
+            let travel = guard.as_mut().unwrap();
+            let moved = (event.distance - travel.last_dist).abs();
+            travel.last_dist = event.distance;
+            travel.pending += sign as f64 * moved * percent_per_unit;
+            let presses = (travel.pending / step).trunc();
+            travel.pending -= presses * step;
+            presses as i32
+        };
+        let key = media_key(family, presses > 0);
+        for _ in 0..presses.unsigned_abs().min(50) {
+            if family == "volume" {
+                self.combo_tap(&[Key::KEY_LEFTSHIFT, key]);
+            } else {
+                self.tap_key(key);
+            }
+        }
+    }
     pub fn reset_cont(&self) {
         self.cancel_inertia();
+        *self.media_travel.lock().unwrap() = None;
         *self.cont.lock().unwrap() = None;
     }
 }
