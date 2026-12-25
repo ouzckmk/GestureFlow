@@ -41,7 +41,7 @@ class SystemdUnitTest(unittest.TestCase):
         build_script = self._read("scripts/build-deb.sh")
         release_workflow = self._read(".github/workflows/release.yml")
         ci_workflow = self._read(".github/workflows/ci.yml")
-        readme = self._read("README.md")
+        guide = self._read("docs/GUIDE.md")
 
         self.assertIn("libc6 (>= 2.39)", build_script)
         self.assertIn("runs-on: ubuntu-24.04", release_workflow)
@@ -49,7 +49,7 @@ class SystemdUnitTest(unittest.TestCase):
             "package-smoke-test:\n    name: Package smoke tests\n    runs-on: ubuntu-24.04",
             ci_workflow,
         )
-        self.assertIn("libc6 >= 2.39", readme)
+        self.assertIn("libc6 >= 2.39", guide)
 
     def test_source_installer_installs_udev_rule_and_quotes_unit_execstart(self):
         installer = self._read("install.sh")

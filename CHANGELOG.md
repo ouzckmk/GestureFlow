@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- New, simpler app icon that stays readable at small sizes and on dark
+  backgrounds.
+- Shorter README. Setup details, troubleshooting and uninstalling moved to
+  `docs/GUIDE.md`.
+
 ## [1.5.1] - 2026-12-25
 
 ### Changed
